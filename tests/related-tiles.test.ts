@@ -129,8 +129,8 @@ async function loadShelters(tileMarkers: RelatedTileMarker[], counters: { tileRe
     "@/lib/shelter-public-url": await import("../src/lib/shelter-public-url"),
     "./municipalities": { getAppV2MunicipalitySummaries: unused },
     "./nearby": {
-      getCachedAppV2PublicNearbyTile: async (key: string) => {
-        counters.tileReads.push(key);
+      getCachedAppV2PublicNearbyTile: async (bounds: { north: number; south: number; east: number; west: number }) => {
+        counters.tileReads.push(JSON.stringify(bounds));
         return { markers: tileMarkers, labels: {} };
       },
     },

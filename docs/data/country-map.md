@@ -23,6 +23,7 @@ Baggrund: Den offentlige visning er `security_barrier`, så Postgres kan ikke br
 
 - Første kortkald efter en ny revision henter hele listen (målt til cirka 5 sekunder for 10.086 registreringer). Derefter svarer serveren fra cache.
 - Reglerne for celler, klynger, rækkefølge og afkortning er de samme som i databasefunktionen. En sammenligning af otte udsnit mod produktionsdata gav ens svar, bortset fra klyngecentre, der kan afvige på 9. decimal.
+- Nærhedsfliserne (`/api/app-v2/nearby/tiles/…`) og detaljesidernes "i nærheden" skæres ud af samme liste. Før var hver flise sin egen læsning af visningen med samme omkostning som et kortkald.
 - Databasefunktionen `get_country_map_features_public_v1` findes stadig, men appen kalder den ikke længere. Den kan fjernes i en senere migration.
 
 ## Browseradfærd

@@ -56,86 +56,12 @@ function normalizeCountryShelterMarker(row: CountryShelterMarkerRow): AppV2Count
   };
 }
 
-/**
- * Paginated read of public map markers (national map / sanity), from `country_marker_public`.
- */
 export type AppV2CountryShelterMarkerBounds = {
   north: number;
   south: number;
   east: number;
   west: number;
 };
-
-async function readAppV2CountryShelterMarkers(
-  bounds?: AppV2CountryShelterMarkerBounds,
-): Promise<AppV2CountryShelterMarker[]> {
-  const supabase = createAppV2PublicClient();
-  const out: AppV2CountryShelterMarker[] = [];
-  let from = 0;
-
-  while (true) {
-    const to = from + sitemapShelterPageSize - 1;
-    const pageResult = bounds
-      ? await supabase
-          .from("country_marker_public_v2")
-          .select(
-            "id, slug, name, address_line1, postal_code, city, latitude, longitude, capacity, source_application_code",
-          )
-          .order("latitude", { ascending: true })
-          .order("longitude", { ascending: true })
-          .order("slug", { ascending: true })
-          .gte("latitude", bounds.south)
-          .lte("latitude", bounds.north)
-          .gte("longitude", bounds.west)
-          .lte("longitude", bounds.east)
-          .range(from, to)
-      : await supabase
-          .from("country_marker_public_v2")
-          .select(
-            "id, slug, name, address_line1, postal_code, city, latitude, longitude, capacity, source_application_code",
-          )
-          .order("latitude", { ascending: true })
-          .order("longitude", { ascending: true })
-          .order("slug", { ascending: true })
-          .range(from, to);
-
-    const { data, error } = pageResult;
-
-    if (error) {
-      throw new Error(`Could not load app_v2 country shelter markers: ${error.message}`);
-    }
-
-    const rows = (data ?? []) as CountryShelterMarkerRow[];
-
-    for (const row of rows) {
-      const normalized = normalizeCountryShelterMarker(row);
-      if (normalized) out.push(normalized);
-    }
-
-    if (rows.length < sitemapShelterPageSize) {
-      break;
-    }
-
-    from += sitemapShelterPageSize;
-  }
-
-  return out;
-}
-
-export async function getAppV2CountryShelterMarkers(): Promise<AppV2CountryShelterMarker[]> {
-  return readAppV2CountryShelterMarkers();
-}
-
-/** Same as {@link getAppV2CountryShelterMarkers} (`country_marker_public`). */
-export async function getAppV2PublicCountryShelterMarkers(): Promise<AppV2CountryShelterMarker[]> {
-  return getAppV2CountryShelterMarkers();
-}
-
-export async function getAppV2PublicCountryShelterMarkersInBounds(
-  bounds: AppV2CountryShelterMarkerBounds,
-): Promise<{ markers: AppV2CountryShelterMarker[] }> {
-  return { markers: await readAppV2CountryShelterMarkers(bounds) };
-}
 
 const countryMarkerColumns =
   "id, slug, name, address_line1, postal_code, city, latitude, longitude, capacity, source_application_code";
@@ -195,13 +121,25 @@ async function loadCountryMarkersForRevision(revision: string) {
   throw new Error("Country marker list did not end within the page limit.");
 }
 
+/** Every public registration with coordinates, read live (sanity script). */
+export async function getAppV2CountryShelterMarkers(): Promise<AppV2CountryShelterMarker[]> {
+  const markers: AppV2CountryShelterMarker[] = [];
+  for (let page = 0; page < maximumCountryMarkerPages; page += 1) {
+    const result = await readCountryMarkerPage(page);
+    markers.push(...result.markers);
+    if (result.isLastPage) return markers;
+  }
+  throw new Error("Country marker list did not end within the page limit.");
+}
+
 let countryMarkersInMemory: { revision: string; markers: Promise<AppV2CountryShelterMarker[]> } | null = null;
 
 /**
  * Every public registration with coordinates, ordered by latitude, longitude
- * and slug, for the revision the caller has just read. The national map
- * answers every viewport from this list (see buildCountryMapFeatures), so the
- * database is read once per data revision instead of once per viewport.
+ * and slug, for the given revision. The national map answers every
+ * viewport from this list (see buildCountryMapFeatures) and the nearby tiles
+ * are cut from it, so the database is read once per data revision instead of
+ * once per viewport and tile.
  *
  * The pages live in the shared data cache; a server instance also keeps the
  * joined list in memory for the current revision, and concurrent requests

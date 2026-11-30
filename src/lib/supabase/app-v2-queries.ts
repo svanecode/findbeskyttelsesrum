@@ -11,7 +11,7 @@ export { getAppV2GroupedNearbySheltersWithDiagnostics, getAppV2PublicNearbyTile 
 export type { AppV2NearbyShelter, AppV2GroupedNearbyShelter, AppV2NearbyDiagnostics, AppV2NearbySheltersResult, AppV2GroupedNearbySheltersResult, AppV2NearbySheltersOptions } from "./queries/nearby";
 export { getAppV2MunicipalitySummaries, getAppV2MunicipalitySlugs, getAppV2PublicMunicipalitySummaryCount, getAppV2MunicipalityBySlug, getAppV2PublicMunicipalityShelters, groupMunicipalityShelters } from "./queries/municipalities";
 export type { AppV2MunicipalityShelter, AppV2MunicipalityShelterGroup } from "./queries/municipalities";
-export { getAppV2PublicCountryMarkersForRevision, getAppV2CountryShelterMarkers, getAppV2PublicCountryShelterMarkers, getAppV2PublicCountryShelterMarkersInBounds } from "./queries/country-map";
+export { getAppV2PublicCountryMarkersForRevision, getAppV2CountryShelterMarkers } from "./queries/country-map";
 export type { AppV2CountryShelterMarker, AppV2CountryShelterMarkerBounds } from "./queries/country-map";
 export { getAppV2PublicSitemapShelters, getAppV2PublicSitemapReadableShelters, getAppV2ShelterBySlug, getAppV2PublicShelterBySlug, resolveAppV2PublicShelter, resolveReadableShelterSlug, getPlainPathOwnerIdsInPostcodes, resolveShelterPathAlias, resolveRetiredShelter, getCanonicalReadableSlug, getAppV2PublicRelatedShelters } from "./queries/shelters";
 export type { AppV2RelatedShelter, AppV2SitemapShelterRow, AppV2SitemapReadableShelterRow, RetiredShelter } from "./queries/shelters";
