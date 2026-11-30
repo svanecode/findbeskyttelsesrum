@@ -282,8 +282,8 @@ const readRelatedByPostcodeAndMunicipality = cachedPerRevision("related-shelters
  *
  * With coordinates they are ranked here, in memory, from the registrations of
  * the registration's own nearby tile and the eight around it. Those tiles are
- * read through the revision cache the tile route fills, so the database is read
- * once per tile and data revision, not once per detail page: the earlier
+ * cut from the revision's cached list of public registrations, so the database
+ * is read once per data revision, not once per detail page: the earlier
  * get_nearby_shelters_public_v2 call per page was ~10,000 calls and ~21
  * statement timeouts a day (review of 10 November 2026, M1). The tiles hold the
  * same public registrations as that function (country_marker_public_v2 is
@@ -312,7 +312,7 @@ export async function getAppV2PublicRelatedShelters(input: {
     const origin = { latitude: input.latitude, longitude: input.longitude };
     const tiles = await Promise.all(
       relatedTilesAround(origin.latitude, origin.longitude)
-        .map((tile) => getCachedAppV2PublicNearbyTile(tile.key, tile.bounds)),
+        .map((tile) => getCachedAppV2PublicNearbyTile(tile.bounds)),
     );
     const nearest = rankRelatedFromTileMarkers(
       tiles.flatMap((tile) => tile.markers),

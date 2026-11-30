@@ -95,3 +95,13 @@ export const { cachedPerRevision, readForRevision, readPerRevision } = createRev
   readRevisionKey: getCachedRevisionKey,
   enabled: hasNextDataCache,
 });
+
+/**
+ * The revision key the cached reads above use (re-read at most once an hour),
+ * for reads that are keyed by revision without going through them. Outside
+ * the Next.js server it is read from the database.
+ */
+export async function readPublicDataRevisionKey() {
+  if (hasNextDataCache()) return getCachedRevisionKey();
+  return (await getAppV2PublicDataRevision()).cacheKey;
+}

@@ -372,7 +372,8 @@ test("the national map requests bounded server clusters without low-zoom samplin
   assert.match(countryMap, /north: String\(viewport\.north\)/);
   assert.match(countryMap, /ServerClusterLayer/);
   assert.match(countryMap, /createBufferedCountryMapViewport/);
-  assert.match(markerApi, /getAppV2PublicCountryMapFeatures/);
+  assert.match(markerApi, /getAppV2PublicCountryMarkersForRevision/);
+  assert.match(markerApi, /buildCountryMapFeatures/);
   assert.match(markerApi, /getAppV2PublicDataRevision/);
   assert.match(markerApi, /quantizeCountryMapViewport/);
   assert.match(markerApi, /COUNTRY_MAP_REVISION_CHANGED/);

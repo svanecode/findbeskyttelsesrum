@@ -2,12 +2,14 @@
  * Paths of registrations removed from BBR, as SHA-256 hashes, for src/proxy.ts.
  *
  * The list is small and changes at most once a day, so each server instance
- * keeps it in memory for ten minutes and refreshes it in the background. A
+ * keeps it in memory for an hour and refreshes it in the background (it was
+ * ten minutes; the lookup is slow, and on 30 November 2026 it was the most
+ * frequent statement timeout, 30 of 1,732 calls). A
  * page view therefore costs one hash and a set lookup, never a database call.
  * Any failure leaves the list empty, so detail pages always keep working.
  */
 
-const refreshAfterMs = 10 * 60 * 1000;
+const refreshAfterMs = 60 * 60 * 1000;
 const retryAfterFailureMs = 60 * 1000;
 const firstLoadTimeoutMs = 800;
 

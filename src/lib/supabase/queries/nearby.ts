@@ -1,7 +1,7 @@
 import { createAppV2PublicClient } from "@/lib/app-v2-public";
 import { normalizePublicApplicationLabel } from "@/lib/public-labels";
-import { getAppV2PublicCountryShelterMarkersInBounds } from "./country-map";
-import { readPerRevision } from "./public-data-cache";
+import { getAppV2PublicCountryMarkersForRevision } from "./country-map";
+import { readForRevision, readPublicDataRevisionKey } from "./public-data-cache";
 import type { AppV2CountryShelterMarkerBounds } from "./country-map";
 import { getBoolean, getInteger, getNullableString, getNumber, getString, isRecord, parseJsonArray } from "./shared";
 import type { AppV2ImportState, AppV2MunicipalitySummary, AppV2NearbyEligibilityMode } from "./shared";
@@ -443,40 +443,57 @@ export async function getAppV2GroupedNearbySheltersWithDiagnostics(
   };
 }
 
+async function readPublicApplicationLabels() {
+  const { data, error } = await createAppV2PublicClient()
+    .from("application_code_public")
+    .select("application_code, label");
+  if (error) {
+    throw new Error(`Could not load app_v2 nearby tile labels: ${error.message}`);
+  }
+  const labels: Record<string, string> = {};
+  for (const row of (data ?? []) as Array<{ application_code: string; label: string | null }>) {
+    if (row.label) labels[row.application_code] = normalizePublicApplicationLabel(row.label);
+  }
+  return labels;
+}
+
 /**
  * Public registrations inside one nearby tile plus the building-use labels
- * they reference (ARCH-01). Uses the same public view as the national map,
- * which is the source of get_nearby_shelters_public_v2.
+ * they reference (ARCH-01), for the given data revision.
+ *
+ * The tile is cut from the revision's full list of public registrations, the
+ * same list the national map uses, and the labels from one cached table per
+ * revision. A tile used to be its own bounded read of the public view, which
+ * cost the database the same as reading every registration (the view cannot
+ * use an index for the bounds) and ran into statement timeouts under load
+ * (30 November 2026). Both reads are cached, so call this at the top level,
+ * never inside another cached read.
  */
-export async function getAppV2PublicNearbyTile(bounds: AppV2CountryShelterMarkerBounds) {
-  const { markers } = await getAppV2PublicCountryShelterMarkersInBounds(bounds);
-  const uniqueCodes = Array.from(
-    new Set(markers.map((marker) => marker.sourceApplicationCode).filter((code): code is string => code !== null)),
-  );
+export async function getAppV2PublicNearbyTile(revision: string, bounds: AppV2CountryShelterMarkerBounds) {
+  const [allMarkers, allLabels] = await Promise.all([
+    getAppV2PublicCountryMarkersForRevision(revision),
+    readForRevision("application-code-labels", revision, "all", readPublicApplicationLabels),
+  ]);
+  const markers = allMarkers.filter((marker) =>
+    marker.latitude >= bounds.south
+    && marker.latitude <= bounds.north
+    && marker.longitude >= bounds.west
+    && marker.longitude <= bounds.east);
   const labels: Record<string, string> = {};
-
-  if (uniqueCodes.length > 0) {
-    const { data, error } = await createAppV2PublicClient()
-      .from("application_code_public")
-      .select("application_code, label")
-      .in("application_code", uniqueCodes);
-    if (error) {
-      throw new Error(`Could not load app_v2 nearby tile labels: ${error.message}`);
-    }
-    for (const row of (data ?? []) as Array<{ application_code: string; label: string | null }>) {
-      if (row.label) labels[row.application_code] = normalizePublicApplicationLabel(row.label);
-    }
+  for (const marker of markers) {
+    const code = marker.sourceApplicationCode;
+    if (code !== null && allLabels[code]) labels[code] = allLabels[code];
   }
 
   return { markers, labels };
 }
 
 /**
- * One nearby tile from the same revision cache the tile route fills ("nearby-tile"
- * under the tile key), so reading it for a detail page costs the database
- * nothing once any visitor or page has loaded the tile for this data revision.
- * Call it at the top level, never inside another cached read.
+ * One nearby tile for the revision the cached public reads use, for the
+ * detail pages. It costs the database nothing once the registrations have
+ * been read for this data revision. Call it at the top level, never inside
+ * another cached read.
  */
-export function getCachedAppV2PublicNearbyTile(tile: string, bounds: AppV2CountryShelterMarkerBounds) {
-  return readPerRevision("nearby-tile", tile, () => getAppV2PublicNearbyTile(bounds));
+export async function getCachedAppV2PublicNearbyTile(bounds: AppV2CountryShelterMarkerBounds) {
+  return getAppV2PublicNearbyTile(await readPublicDataRevisionKey(), bounds);
 }

@@ -154,3 +154,91 @@ test("only successful, revision-matched map responses are shared by the CDN", as
   assert.match(route, /status: 400, headers: noStoreHeaders\(\)/);
   assert.match(route, /status: 502, headers: noStoreHeaders\(\)/);
 });
+
+const mapMarker = (slug: string, latitude: number, longitude: number, capacity = 50) => ({
+  slug,
+  name: slug,
+  addressLine1: `${slug} 1`,
+  postalCode: "8000",
+  city: "Aarhus C",
+  capacity,
+  sourceApplicationCode: "120",
+  latitude,
+  longitude,
+});
+
+test("low zoom gathers registrations in fixed cells and keeps single ones as markers", async () => {
+  const { buildCountryMapFeatures } = await import("../src/lib/maps/country-map-features");
+  const markers = [
+    mapMarker("a", 55.01, 10.01, 40),
+    mapMarker("b", 55.05, 10.03, 60),
+    mapMarker("c", 55.19, 10.39, 100),
+    mapMarker("alone", 56.5, 9.1, 75),
+    mapMarker("outside", 59, 9.1),
+  ];
+
+  const result = buildCountryMapFeatures(markers, { north: 58, south: 54, east: 15.4, west: 7.6, zoom: 7 });
+
+  assert.equal(result.mode, "clusters");
+  assert.equal(result.availableCount, 4);
+  assert.equal(result.featureCount, 2);
+  assert.equal(result.markerCount, 1);
+  assert.equal(result.clusterCount, 1);
+  assert.equal(result.clusteredRegistrationCount, 3);
+  assert.equal(result.truncated, false);
+  const [cluster, single] = result.features;
+  assert.ok(cluster?.kind === "cluster");
+  assert.equal(cluster.id, "7:725:475");
+  assert.equal(cluster.count, 3);
+  assert.equal(cluster.capacity, 200);
+  assert.deepEqual(
+    [cluster.south, cluster.north, cluster.west, cluster.east],
+    [55.01, 55.19, 10.01, 10.39],
+  );
+  assert.ok(Math.abs(cluster.latitude - (55.01 + 55.05 + 55.19) / 3) < 1e-9);
+  assert.ok(single?.kind === "marker");
+  assert.equal(single.slug, "alone");
+  assert.equal(single.capacity, 75);
+});
+
+test("high zoom returns the registrations in the viewport in the given order, edges included", async () => {
+  const { buildCountryMapFeatures } = await import("../src/lib/maps/country-map-features");
+  const markers = [
+    mapMarker("south-edge", 55.6, 12.5),
+    mapMarker("middle", 55.65, 12.55),
+    mapMarker("north-edge", 55.7, 12.6),
+    mapMarker("beyond", 55.71, 12.6),
+  ];
+  const viewport = { north: 55.7, south: 55.6, east: 12.6, west: 12.5, zoom: 12 };
+
+  const all = buildCountryMapFeatures(markers, viewport);
+  assert.equal(all.mode, "markers");
+  assert.deepEqual(all.features.map((feature) => feature.kind === "marker" && feature.slug), [
+    "south-edge",
+    "middle",
+    "north-edge",
+  ]);
+  assert.equal(all.clusterCount, 0);
+  assert.equal(all.truncated, false);
+
+  const cut = buildCountryMapFeatures(markers, viewport, 2);
+  assert.equal(cut.availableCount, 3);
+  assert.equal(cut.featureCount, 2);
+  assert.equal(cut.truncated, true);
+});
+
+test("a cut-short cluster answer counts only the cells it returns", async () => {
+  const { buildCountryMapFeatures } = await import("../src/lib/maps/country-map-features");
+  const markers = [
+    mapMarker("a", 55.01, 10.01),
+    mapMarker("b", 55.02, 10.02),
+    mapMarker("c", 56.01, 10.01),
+  ];
+
+  const result = buildCountryMapFeatures(markers, { north: 58, south: 54, east: 15.4, west: 7.6, zoom: 9 }, 1);
+
+  assert.equal(result.availableCount, 3);
+  assert.equal(result.featureCount, 1);
+  assert.equal(result.clusteredRegistrationCount, 2);
+  assert.equal(result.truncated, true);
+});

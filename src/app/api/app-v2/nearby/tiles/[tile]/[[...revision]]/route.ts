@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { nearbyTileContract, parseTileKey, revisionCounter, type NearbyTilePayload } from "@/lib/nearby/tiles";
 import { getAppV2PublicDataRevision, getAppV2PublicNearbyTile } from "@/lib/supabase/app-v2-queries";
-import { readForRevision } from "@/lib/supabase/queries/public-data-cache";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,7 +16,7 @@ const sharedCacheControl = "public, max-age=60, s-maxage=300, stale-while-revali
 // the CDN would keep serving the old URL's copy, so it is kept for one hour at
 // most (it was a day). Clients use it to refresh the tiles that are still cached
 // from before a publication. The database cost is the same: the rows are read
-// once per revision (readForRevision); only the route runs again each hour.
+// once per revision; only the route runs again each hour.
 const pinnedCacheControl = "public, max-age=3600, s-maxage=3600";
 
 function noStore(body: Record<string, unknown>, status: number) {
@@ -60,13 +59,9 @@ export async function GET(
       return noStore({ error: "Dataversionen er ikke længere aktuel.", currentRevision }, 409);
     }
     // The rows are shared per revision: the CDN copy expires every five
-    // minutes, but refilling it reads the database only once per publication.
-    const { markers, labels } = await readForRevision(
-      "nearby-tile",
-      revisionBefore.cacheKey,
-      tile,
-      () => getAppV2PublicNearbyTile(parsed.bounds),
-    );
+    // minutes, but refilling it does not read the database again. The tile is
+    // cut from the revision's cached list of public registrations.
+    const { markers, labels } = await getAppV2PublicNearbyTile(revisionBefore.cacheKey, parsed.bounds);
     const revision = await getAppV2PublicDataRevision();
     if (revision.cacheKey !== revisionBefore.cacheKey) {
       return noStore({ error: "Datasættet blev opdateret. Prøv igen." }, 503);
