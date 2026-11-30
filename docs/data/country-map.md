@@ -8,12 +8,22 @@ Den nationale afgrænsning går til 15,3° øst, så hele Bornholm indgår. Regi
 
 `GET /api/country-shelters?format=features&revision=…&north=…&south=…&east=…&west=…&zoom=…` er den eneste aktive kortkontrakt.
 
-- Zoom 5–9: Postgres samler alle registreringer i deterministiske geografiske celler. Celler med flere registreringer returneres som klynger med antal, samlet kapacitet og grænser.
-- Zoom 10–18: Postgres returnerer de konkrete offentlige registreringer i det synlige område.
+- Zoom 5–9: Serveren samler alle registreringer i deterministiske geografiske celler. Celler med flere registreringer returneres som klynger med antal, samlet kapacitet og grænser.
+- Zoom 10–18: Serveren returnerer de konkrete offentlige registreringer i det synlige område.
 - En enkelt registrering i en lav-zoom-celle returneres som en almindelig markør.
 - Alle svar er begrænset til højst 5.000 kortobjekter og oplyser både antallet i området og eventuel afkortning.
 
 Klyngning erstatter den tidligere udtynding. En klynge repræsenterer derfor alle offentlige registreringer i cellen; ingen registreringer vælges tilfældigt fra.
+
+## Hvor beregningen sker
+
+Siden 30. november 2026 beregnes kortobjekterne i appen (`src/lib/maps/country-map-features.ts`), ikke i databasen. Listen over alle offentlige registreringer med koordinater læses én gang pr. datarevision fra `app_v2.country_marker_public_v2`, i sider a 1.000 rækker, som gemmes i Next.js' datacache under revisionen. Hver serverinstans holder desuden den samlede liste i hukommelsen for den aktuelle revision. Et kortkald koster derfor ingen databaseforespørgsel ud over revisionsopslaget og rate limit.
+
+Baggrund: Den offentlige visning er `security_barrier`, så Postgres kan ikke bruge et indeks på kortudsnittet. Hvert kald til `get_country_map_features_public_v1` læste og filtrerede alle cirka 23.600 registreringer (cirka 250 ms, uanset udsnit), og under belastning ramte kaldene grænsen på 3 sekunder for anonyme forespørgsler. Den 30. november 2026 gav det 14 fejl på 2.922 kald.
+
+- Første kortkald efter en ny revision henter hele listen (målt til cirka 5 sekunder for 10.086 registreringer). Derefter svarer serveren fra cache.
+- Reglerne for celler, klynger, rækkefølge og afkortning er de samme som i databasefunktionen. En sammenligning af otte udsnit mod produktionsdata gav ens svar, bortset fra klyngecentre, der kan afvige på 9. decimal.
+- Databasefunktionen `get_country_map_features_public_v1` findes stadig, men appen kalder den ikke længere. Den kan fjernes i en senere migration.
 
 ## Browseradfærd
 
@@ -22,16 +32,16 @@ Browseren henter et bufferområde omkring det synlige kort (20 % margen), rundet
 1. Forespørgslen forsinkes kort, så afsluttede kortbevægelser samles.
 2. En forældet forespørgsel afbrydes.
 3. De eksisterende kortobjekter bliver stående, mens det nye område hentes.
-4. Serveren afrunder området igen og genbruger kun cacheposter med samme offentlige datarevision.
+4. Serveren afrunder området igen og svarer ud fra listen for den aktuelle offentlige datarevision.
 5. Hvis revisionen er ændret efter sidens indlæsning, svarer API'et med den nye revision, og browseren prøver automatisk igen.
 
 ## Sikkerhed og drift
 
-- Databasefunktionen er `security invoker` og læser kun `app_v2.country_marker_public_v2`.
+- Appen læser kun `app_v2.country_marker_public_v2` med den offentlige nøgle.
 - Basetabellen er fortsat utilgængelig for anonyme brugere.
-- Funktionen validerer koordinater, zoom og maksimumstørrelse i databasen.
+- API'et validerer koordinater og zoom, og svaret er begrænset til 5.000 kortobjekter.
 - Ukendte queryparametre, manglende viewport, manglende revision og det historiske fulde markørformat afvises.
-- HTTP-svaret er `private, no-store`; den interne servercache er nøglet på afrundet viewport og den monotone datarevision. En ny import, korrektion, eksklusion eller rollback skifter revisionen.
+- Et vellykket svar kan deles af CDN'et i fem minutter; fejl er `private, no-store`. Listen i servercachen er nøglet på den monotone datarevision. En ny import, korrektion, eksklusion eller rollback skifter revisionen.
 - En lokal og delt databasebaseret rate limit beskytter endpointet uden en betalt cachetjeneste.
 - Den syntetiske produktionskontrol kræver, at landsvisningen returnerer klynger med konsistente totaler.
 

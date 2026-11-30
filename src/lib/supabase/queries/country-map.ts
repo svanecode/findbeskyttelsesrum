@@ -1,5 +1,6 @@
 import { createAppV2PublicClient } from "@/lib/app-v2-public";
-import { getBoolean, getInteger, getNullableString, getNumber, getString, isRecord, sitemapShelterPageSize } from "./shared";
+import { readForRevision } from "./public-data-cache";
+import { sitemapShelterPageSize } from "./shared";
 
 export type AppV2CountryShelterMarker = {
   slug: string;
@@ -11,36 +12,6 @@ export type AppV2CountryShelterMarker = {
   sourceApplicationCode: string | null;
   latitude: number;
   longitude: number;
-};
-
-export type AppV2CountryMapCluster = {
-  kind: "cluster";
-  id: string;
-  latitude: number;
-  longitude: number;
-  north: number;
-  south: number;
-  east: number;
-  west: number;
-  count: number;
-  capacity: number;
-};
-
-export type AppV2CountryMapMarkerFeature = AppV2CountryShelterMarker & {
-  kind: "marker";
-};
-
-export type AppV2CountryMapFeature = AppV2CountryMapMarkerFeature | AppV2CountryMapCluster;
-
-export type AppV2CountryMapFeatureResult = {
-  features: AppV2CountryMapFeature[];
-  mode: "clusters" | "markers";
-  availableCount: number;
-  featureCount: number;
-  markerCount: number;
-  clusterCount: number;
-  clusteredRegistrationCount: number;
-  truncated: boolean;
 };
 
 type CountryShelterMarkerRow = {
@@ -94,94 +65,6 @@ export type AppV2CountryShelterMarkerBounds = {
   east: number;
   west: number;
 };
-
-export type AppV2CountryMapFeatureRequest = AppV2CountryShelterMarkerBounds & {
-  zoom: number;
-  limit?: number;
-};
-
-function normalizeCountryMapFeature(value: unknown): AppV2CountryMapFeature {
-  if (!isRecord(value)) {
-    throw new Error("Country map RPC returned an invalid feature.");
-  }
-
-  if (value.kind === "cluster") {
-    return {
-      kind: "cluster",
-      id: getString(value.id, "country-map cluster id"),
-      latitude: getNumber(value.latitude, "country-map cluster latitude"),
-      longitude: getNumber(value.longitude, "country-map cluster longitude"),
-      north: getNumber(value.north, "country-map cluster north"),
-      south: getNumber(value.south, "country-map cluster south"),
-      east: getNumber(value.east, "country-map cluster east"),
-      west: getNumber(value.west, "country-map cluster west"),
-      count: getInteger(value.count, "country-map cluster count"),
-      capacity: getInteger(value.capacity, "country-map cluster capacity"),
-    };
-  }
-
-  if (value.kind !== "marker") {
-    throw new Error("Country map RPC returned an unknown feature kind.");
-  }
-
-  return {
-    kind: "marker",
-    slug: getString(value.slug, "country-map marker slug"),
-    name: getString(value.name, "country-map marker name"),
-    addressLine1: getString(value.addressLine1, "country-map marker addressLine1"),
-    postalCode: getString(value.postalCode, "country-map marker postalCode"),
-    city: getString(value.city, "country-map marker city"),
-    capacity: getInteger(value.capacity, "country-map marker capacity"),
-    sourceApplicationCode: getNullableString(
-      value.sourceApplicationCode,
-      "country-map marker sourceApplicationCode",
-    ),
-    latitude: getNumber(value.latitude, "country-map marker latitude"),
-    longitude: getNumber(value.longitude, "country-map marker longitude"),
-  };
-}
-
-export async function getAppV2PublicCountryMapFeatures(
-  request: AppV2CountryMapFeatureRequest,
-): Promise<AppV2CountryMapFeatureResult> {
-  const supabase = createAppV2PublicClient();
-  const { data, error } = await supabase.rpc("get_country_map_features_public_v1", {
-    p_north: request.north,
-    p_south: request.south,
-    p_east: request.east,
-    p_west: request.west,
-    p_zoom: request.zoom,
-    p_limit: request.limit ?? 5000,
-  });
-
-  if (error) {
-    throw new Error(`Could not load app_v2 country map features: ${error.message}`);
-  }
-
-  const row = Array.isArray(data) ? data[0] : null;
-  if (!isRecord(row) || !Array.isArray(row.features) || !isRecord(row.diagnostics)) {
-    throw new Error("Country map RPC returned an invalid response.");
-  }
-
-  const mode = row.diagnostics.mode;
-  if (mode !== "clusters" && mode !== "markers") {
-    throw new Error("Country map RPC returned an invalid mode.");
-  }
-
-  return {
-    features: row.features.map(normalizeCountryMapFeature),
-    mode,
-    availableCount: getInteger(row.diagnostics.availableCount, "country-map availableCount"),
-    featureCount: getInteger(row.diagnostics.featureCount, "country-map featureCount"),
-    markerCount: getInteger(row.diagnostics.markerCount, "country-map markerCount"),
-    clusterCount: getInteger(row.diagnostics.clusterCount, "country-map clusterCount"),
-    clusteredRegistrationCount: getInteger(
-      row.diagnostics.clusteredRegistrationCount,
-      "country-map clusteredRegistrationCount",
-    ),
-    truncated: getBoolean(row.diagnostics.truncated, "country-map truncated"),
-  };
-}
 
 async function readAppV2CountryShelterMarkers(
   bounds?: AppV2CountryShelterMarkerBounds,
@@ -252,4 +135,86 @@ export async function getAppV2PublicCountryShelterMarkersInBounds(
   bounds: AppV2CountryShelterMarkerBounds,
 ): Promise<{ markers: AppV2CountryShelterMarker[] }> {
   return { markers: await readAppV2CountryShelterMarkers(bounds) };
+}
+
+const countryMarkerColumns =
+  "id, slug, name, address_line1, postal_code, city, latitude, longitude, capacity, source_application_code";
+// Far above the ~11 pages the public registrations fill; only stops a runaway loop.
+const maximumCountryMarkerPages = 100;
+
+async function readCountryMarkerPage(page: number) {
+  const from = page * sitemapShelterPageSize;
+  const { data, error } = await createAppV2PublicClient()
+    .from("country_marker_public_v2")
+    .select(countryMarkerColumns)
+    .order("latitude", { ascending: true })
+    .order("longitude", { ascending: true })
+    .order("slug", { ascending: true })
+    .range(from, from + sitemapShelterPageSize - 1);
+
+  if (error) {
+    throw new Error(`Could not load app_v2 country shelter markers: ${error.message}`);
+  }
+
+  const rows = (data ?? []) as CountryShelterMarkerRow[];
+  return {
+    markers: rows
+      .map(normalizeCountryShelterMarker)
+      .filter((marker): marker is AppV2CountryShelterMarker => marker !== null),
+    isLastPage: rows.length < sitemapShelterPageSize,
+  };
+}
+
+/** One more attempt, so a single statement timeout does not fail the whole list. */
+async function readCountryMarkerPageWithRetry(page: number) {
+  try {
+    return await readCountryMarkerPage(page);
+  } catch {
+    return readCountryMarkerPage(page);
+  }
+}
+
+// Pages are read a few at a time: the first visitor after a new revision waits
+// for the whole list, and one page costs the database about as much as one
+// map request did before.
+const countryMarkerPagesAtOnce = 4;
+
+async function loadCountryMarkersForRevision(revision: string) {
+  const markers: AppV2CountryShelterMarker[] = [];
+  for (let first = 0; first < maximumCountryMarkerPages; first += countryMarkerPagesAtOnce) {
+    const pages = Array.from({ length: countryMarkerPagesAtOnce }, (_, index) => first + index);
+    // One cache entry per page: the whole list is larger than the 2 MB the
+    // Next.js data cache stores per entry.
+    const results = await Promise.all(pages.map((page) =>
+      readForRevision("country-marker-page", revision, String(page), () => readCountryMarkerPageWithRetry(page))));
+    for (const result of results) {
+      markers.push(...result.markers);
+      if (result.isLastPage) return markers;
+    }
+  }
+  throw new Error("Country marker list did not end within the page limit.");
+}
+
+let countryMarkersInMemory: { revision: string; markers: Promise<AppV2CountryShelterMarker[]> } | null = null;
+
+/**
+ * Every public registration with coordinates, ordered by latitude, longitude
+ * and slug, for the revision the caller has just read. The national map
+ * answers every viewport from this list (see buildCountryMapFeatures), so the
+ * database is read once per data revision instead of once per viewport.
+ *
+ * The pages live in the shared data cache; a server instance also keeps the
+ * joined list in memory for the current revision, and concurrent requests
+ * share one load. A failed load is not kept.
+ */
+export function getAppV2PublicCountryMarkersForRevision(revision: string) {
+  if (countryMarkersInMemory?.revision === revision) return countryMarkersInMemory.markers;
+
+  const markers = loadCountryMarkersForRevision(revision);
+  const entry = { revision, markers };
+  countryMarkersInMemory = entry;
+  markers.catch(() => {
+    if (countryMarkersInMemory === entry) countryMarkersInMemory = null;
+  });
+  return markers;
 }

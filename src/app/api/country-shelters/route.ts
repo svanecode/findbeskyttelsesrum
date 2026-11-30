@@ -1,11 +1,11 @@
-import { unstable_cache } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 
 import { consumeDistributedRateLimit } from "@/lib/distributed-rate-limit";
+import { buildCountryMapFeatures } from "@/lib/maps/country-map-features";
 import { quantizeCountryMapViewport } from "@/lib/maps/country-map-viewport";
 import { rateLimit } from "@/lib/rate-limit";
 import {
-  getAppV2PublicCountryMapFeatures,
+  getAppV2PublicCountryMarkersForRevision,
   getAppV2PublicDataRevision,
 } from "@/lib/supabase/app-v2-queries";
 import type { CountryMapFeaturesResponse, CountryMapViewport } from "@/types/country-map";
@@ -23,22 +23,6 @@ const allowedQueryParameters = new Set([
   "zoom",
 ]);
 const viewportKeys = ["north", "south", "east", "west", "zoom"] as const;
-
-const readCachedCountryMapFeatures = unstable_cache(
-  async (
-    dataRevision: string,
-    north: number,
-    south: number,
-    east: number,
-    west: number,
-    zoom: number,
-  ) => {
-    if (!dataRevision) throw new Error("Country map cache requires a public data revision.");
-    return getAppV2PublicCountryMapFeatures({ north, south, east, west, zoom, limit: 5000 });
-  },
-  ["country-map-features-v2"],
-  { revalidate: 3600 },
-);
 
 // A successful response is fully determined by its URL: the data revision and
 // the quantized viewport are both query parameters. The CDN can therefore
@@ -156,13 +140,11 @@ export async function GET(request: NextRequest) {
     }
 
     const { viewport } = parsed;
-    const result = await readCachedCountryMapFeatures(
-      currentRevision.cacheKey,
-      viewport.north,
-      viewport.south,
-      viewport.east,
-      viewport.west,
-      viewport.zoom,
+    // The registrations are read once per data revision; the viewport is
+    // answered in memory, so a map request does not reach the database.
+    const result = buildCountryMapFeatures(
+      await getAppV2PublicCountryMarkersForRevision(currentRevision.cacheKey),
+      viewport,
     );
     const payload: CountryMapFeaturesResponse = {
       contract: "country-map-features-v2",
