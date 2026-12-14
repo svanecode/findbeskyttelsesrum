@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 import re
 import time
@@ -23,6 +24,12 @@ logger = logging.getLogger("shelter_importer")
 RETRYABLE_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 BBR_STATUS_IN_USE = "6"
 DAR_STATUS_CURRENT = "3"
+
+# Same bounds as the app: denmarkGeographicBounds in src/lib/maps/denmark-bounds.ts.
+DENMARK_NORTH = 58.0
+DENMARK_SOUTH = 54.0
+DENMARK_EAST = 15.3
+DENMARK_WEST = 8.0
 
 BBR_QUERY = """
 query FetchBbrShelters(
@@ -660,10 +667,26 @@ class DatafordelerSource:
         match = re.fullmatch(r"\s*POINT\s*\(\s*([0-9.+-]+)\s+([0-9.+-]+)\s*\)\s*", wkt, re.I)
         if not match:
             return None, None
-        longitude, latitude = self._transformer.transform(
-            float(match.group(1)), float(match.group(2))
-        )
-        return round(latitude, 6), round(longitude, 6)
+        try:
+            easting, northing = float(match.group(1)), float(match.group(2))
+        except ValueError:
+            # The pattern also matches text such as "1.2.3". One malformed
+            # point must not abort the import; the record is kept without a
+            # position.
+            return None, None
+        longitude, latitude = self._transformer.transform(easting, northing)
+        if not (math.isfinite(latitude) and math.isfinite(longitude)):
+            return None, None
+        latitude, longitude = round(latitude, 6), round(longitude, 6)
+        # "POINT (0 0)" and swapped axes transform to positions far from
+        # Denmark. Published, such a row can pull a postcode's mean position
+        # outside the postal_areas check constraint and abort the refresh.
+        if not (
+            DENMARK_SOUTH <= latitude <= DENMARK_NORTH
+            and DENMARK_WEST <= longitude <= DENMARK_EAST
+        ):
+            return None, None
+        return latitude, longitude
 
 
 def _connection(data: dict[str, Any], root: str) -> dict[str, Any]:

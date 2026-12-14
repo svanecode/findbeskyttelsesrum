@@ -149,6 +149,106 @@ def test_graphql_mapping_links_bbr_dar_and_maps_coordinates_and_application_code
     assert page.mapping_failure_records == 0
 
 
+@pytest.mark.parametrize(
+    "wkt",
+    [
+        "POINT (1.2.3 6176000)",
+        "POINT (724000 6176000.5.1)",
+        "POINT (+-724000 6176000)",
+        "POINT (. -)",
+        "POINT (0 0)",
+        "POINT (6176000 724000)",
+        "POINT (12.5 55.7)",
+        "POINT (724000 5900000)",
+        "POINT (724000 6500000)",
+        "POINT (300000 6176000)",
+        "POINT (990000 6176000)",
+        "POINT (" + "9" * 400 + " 6176000)",
+        "POINT (724000)",
+        "",
+    ],
+)
+def test_malformed_or_foreign_points_give_no_position(wkt: str) -> None:
+    source = DatafordelerSource(config(), bbr_client=FakeClient({}), dar_client=FakeClient({}))  # type: ignore[arg-type]
+    assert source._coordinates({"wkt": wkt}) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "wkt",
+    [
+        "POINT (724000 6176000)",  # Copenhagen
+        "POINT (445000 6150000)",  # Blåvand, near the western bound
+        "POINT (880000 6125000)",  # Bornholm, near the eastern bound
+        "POINT (590000 6400000)",  # Skagen
+        "POINT (680000 6050000)",  # Gedser
+    ],
+)
+def test_points_in_denmark_keep_their_position(wkt: str) -> None:
+    source = DatafordelerSource(config(), bbr_client=FakeClient({}), dar_client=FakeClient({}))  # type: ignore[arg-type]
+    latitude, longitude = source._coordinates({"wkt": wkt})
+    assert latitude is not None and longitude is not None
+    assert 54 <= latitude <= 58
+    assert 8 <= longitude <= 15.3
+
+
+@pytest.mark.parametrize("wkt", ["POINT (1.2.3 6176000)", "POINT (0 0)"])
+def test_a_registration_with_an_unusable_point_is_imported_without_a_position(wkt: str) -> None:
+    bbr = FakeClient(
+        {
+            "FetchBbrShelters": [
+                connection(
+                    "BBR_Bygning",
+                    [
+                        {
+                            "id_lokalId": "building-1",
+                            "kommunekode": "0101",
+                            "status": "6",
+                            "husnummer": "house-1",
+                            "byg007Bygningsnummer": 1,
+                            "byg021BygningensAnvendelse": "390",
+                            "byg069Sikringsrumpladser": 42,
+                            "byg404Koordinat": {"wkt": wkt},
+                        }
+                    ],
+                )
+            ]
+        }
+    )
+    dar = FakeClient(
+        {
+            "FetchDarHouseNumbers": [
+                connection(
+                    "DAR_Husnummer",
+                    [
+                        {
+                            "id_lokalId": "house-1",
+                            "status": "3",
+                            "husnummertekst": "1",
+                            "navngivenVej": "road-1",
+                            "postnummer": "postal-1",
+                        }
+                    ],
+                )
+            ],
+            "FetchDarRoads": [
+                connection("DAR_NavngivenVej", [{"id_lokalId": "road-1", "vejnavn": "Testvej"}])
+            ],
+            "FetchDarPostalCodes": [
+                connection(
+                    "DAR_Postnummer",
+                    [{"id_lokalId": "postal-1", "postnr": "1000", "navn": "København K"}],
+                )
+            ],
+        }
+    )
+    source = DatafordelerSource(config(), bbr_client=bbr, dar_client=dar)  # type: ignore[arg-type]
+    page = next(source.pages(snapshot_at="2026-07-13T12:00:00Z"))
+    assert len(page.records) == 1
+    assert page.records[0].canonical_source_reference == "building-1"
+    assert page.records[0].latitude is None and page.records[0].longitude is None
+    assert page.mapping_failure_records == 0
+
+
 def test_mapping_counters_include_eligible_bbr_rows_without_current_dar_address() -> None:
     bbr = FakeClient(
         {
