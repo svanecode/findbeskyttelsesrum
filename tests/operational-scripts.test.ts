@@ -437,7 +437,8 @@ test("the metrics check looks back 24 hours and fails on one bad hour, not on a 
 test("the import job gives the write secrets to single steps only and checks the derived steps last", async () => {
   const workflow = await readFile(new URL(".github/workflows/datafordeler-import.yml", repositoryRoot), "utf8");
   const header = workflow.slice(0, workflow.indexOf("\njobs:"));
-  assert.equal(header.match(/^ {4}- cron: "23 (3|15) \* \* \*"$/gm)?.length, 2);
+  // One run a day on purpose: every publication is a new public data revision.
+  assert.deepEqual(header.match(/^ {4}- cron: ".*"$/gm), ['    - cron: "23 3 * * *"']);
 
   const job = workflow.slice(workflow.indexOf("\n  import:"), workflow.indexOf("\n  alert:"));
   const [jobHeader, ...steps] = job.split(/\n {6}- name: /);
