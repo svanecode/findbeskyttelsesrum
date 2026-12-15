@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type FormEvent, type MouseEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import LoadingSpinner from './LoadingSpinner'
 import { ui } from './ui-classes'
@@ -14,7 +14,7 @@ import {
   type AddressSuggestion,
 } from '@/lib/address/adressevaelger'
 import { loadPostalAreaTable } from '@/lib/address/locality'
-import { loadNearbySearchContext, saveNearbySearchContext } from '@/lib/nearby/search-context'
+import { loadNearbySearchContext, nearbySearchStorageKey, saveNearbySearchContext } from '@/lib/nearby/search-context'
 import { useOfflineCopy } from '@/lib/use-offline-copy'
 import { trackProductMetric, type ProductMetricEventName } from '@/lib/analytics/product-metrics'
 
@@ -25,6 +25,9 @@ const SUGGESTION_LIMIT = 5
 
 export const chooseFromListMessage = 'Vælg på listen.'
 const emptyQueryMessage = 'Skriv en adresse, et postnummer eller en by.'
+export const openingResultsMessage = 'Åbner resultaterne …'
+/** How long the client-side navigation to the results may take before the browser navigates itself. */
+const navigationFallbackMs = 4000
 const noResultsMessage = 'Ingen adresser fundet. Prøv med vejnavn, husnummer og postnummer, eller find kommunen.'
 
 type SelectedAddress = {
@@ -104,7 +107,9 @@ export default function AddressSearch() {
   const [searchError, setSearchError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
   const [resolvingLabel, setResolvingLabel] = useState<string | null>(null)
-  const isLoading = isSearching || resolvingLabel !== null
+  // The search is saved and the result page is being opened.
+  const [isNavigating, setIsNavigating] = useState(false)
+  const isLoading = isSearching || resolvingLabel !== null || isNavigating
   // "Vestergade 1, Læsø" without results offers "Vestergade 1" in the whole country.
   const [wholeCountry, setWholeCountry] = useState<{ query: string; street: string } | null>(null)
   const router = useRouter()
@@ -127,6 +132,45 @@ export default function AddressSearch() {
     setGpsLoading(false)
   }, [])
 
+  /**
+   * Opens the result page. The router fetches the page's data itself, and the
+   * offline worker only answers page navigations (public/offline-sw.js), so on
+   * a network that hangs the router would wait with no timeout and no saved
+   * copy. After a few seconds the browser navigates instead: the worker then
+   * gives the network 6 seconds and falls back to the saved page.
+   */
+  const openNearby = useCallback(() => {
+    setIsNavigating(true)
+    router.push('/naer-dig')
+  }, [router])
+
+  useEffect(() => {
+    if (!isNavigating) return
+    const timeoutId = window.setTimeout(() => {
+      try {
+        // A full page load only keeps the search when the tab could store it.
+        if (!window.sessionStorage.getItem(nearbySearchStorageKey)) return
+      } catch {
+        return
+      }
+      // On purpose a full page load: only that reaches the offline worker's timeout and saved copy.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign('/naer-dig')
+    }, navigationFallbackMs)
+    return () => window.clearTimeout(timeoutId)
+  }, [isNavigating])
+
+  useEffect(() => {
+    // Production only fetches the page ahead of time; then opening it needs no request.
+    router.prefetch('/naer-dig')
+    // Back from the results through the browser's page cache: nothing is opening any more.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setIsNavigating(false)
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [router])
+
   const navigateToNearby = useCallback(
     (search: SelectedAddress, successMetric: ProductMetricEventName) => {
       const saved = saveNearbySearchContext({
@@ -142,9 +186,9 @@ export default function AddressSearch() {
 
       setSearchError(null)
       trackProductMetric(successMetric)
-      router.push('/naer-dig')
+      openNearby()
     },
-    [router],
+    [openNearby],
   )
 
   const resolveSuggestion = useCallback(
@@ -412,7 +456,7 @@ export default function AddressSearch() {
   }, [])
 
   useEffect(() => {
-    const closeOnOutsideClick = (event: MouseEvent) => {
+    const closeOnOutsideClick = (event: globalThis.MouseEvent) => {
       if (!containerRef.current?.contains(event.target as Node)) {
         setIsOpen(false)
         setActiveIndex(null)
@@ -466,10 +510,12 @@ export default function AddressSearch() {
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
   const describedBy = [fieldMessage ? fieldMessageId : null, hasFailed ? 'address-search-error' : null, searchError ? 'address-search-storage-error' : null].filter(Boolean).join(' ') || undefined
 
-  const openSavedResults = () => {
-    if (!savedSearch) return
-    if (!saveNearbySearchContext(savedSearch)) return
-    router.push('/naer-dig')
+  // The result page shows the tab's latest search, so the saved one is made that first.
+  const openSavedResults = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!savedSearch || !saveNearbySearchContext(savedSearch)) return
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    openNearby()
   }
 
   return (
@@ -619,6 +665,8 @@ export default function AddressSearch() {
           ) : fieldMessage ? (
             // The instruction is shown over the open list; here it is for screen readers.
             <p className={listIsOpen ? 'sr-only' : 'mt-2 text-sm leading-6 text-gray-100'}>{fieldMessage}</p>
+          ) : isNavigating ? (
+            <p className="mt-2 text-sm leading-6 text-gray-100">{openingResultsMessage}</p>
           ) : null}
         </div>
 
@@ -647,15 +695,6 @@ export default function AddressSearch() {
                   : 'Adressesøgningen er ikke tilgængelig lige nu. Prøv igen, eller brug din placering.'}
               </p>
               <div className="flex flex-wrap gap-x-5">
-                {savedSearch ? (
-                  <button
-                    type="button"
-                    onClick={openSavedResults}
-                    className="inline-flex min-h-[44px] items-center text-left font-medium text-white underline underline-offset-4"
-                  >
-                    Se gemte resultater for {savedSearch.label}
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -671,6 +710,17 @@ export default function AddressSearch() {
               </div>
             </div>
           </div>
+        ) : null}
+
+        {/* Always shown when a search is saved (review 5): without net the visitor must not have to wait for a failed address search first. */}
+        {savedSearch ? (
+          <a
+            href="/naer-dig"
+            onClick={openSavedResults}
+            className="mt-1 inline-flex min-h-[44px] items-center text-left text-sm font-medium text-white underline underline-offset-4"
+          >
+            Se gemte resultater for {savedSearch.label}
+          </a>
         ) : null}
 
         {searchError ? (

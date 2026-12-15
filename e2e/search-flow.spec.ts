@@ -419,18 +419,23 @@ test("indlæsningsindikatoren forsvinder, når teksten rettes tilbage under en f
 });
 
 test("Enter på gammel tekst overskriver ikke det, der er skrevet siden, og navigerer ikke", async ({ page }) => {
-  const api = await delayAddressSearch(page, 500);
+  await delayAddressSearch(page, 500);
   await page.goto("/");
   const addressInput = page.getByRole("combobox", { name: "Eller søg på en adresse" });
   await addressInput.fill("Vestergade 1");
   await addressInput.press("Enter");
   await addressInput.pressSequentially("0");
-  // The Enter search and the one for the new text are both done (answered or aborted).
-  await expect.poll(() => api.searchesSettled()).toBeGreaterThanOrEqual(2);
+  // End state, not a request count: the Enter search may be aborted before the
+  // browser ever sends it. The suggestions for the new text arrive after the
+  // Enter search's answer would have (it started earlier, with the same delay),
+  // so once they show and nothing is loading, a stale answer has had its chance.
+  await expect(page.getByRole("option", { name: selectedAddressLabel })).toBeVisible();
+  await expect(addressInput).not.toHaveAttribute("aria-busy", "true");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
   await expect(addressInput).toHaveValue("Vestergade 10");
   await expect(page).toHaveURL((url) => url.pathname === "/");
+  await expect(page.getByText("Åbner resultaterne …")).toHaveCount(0);
 });
 
 test("indlæsningsindikatoren består, til opslaget af den valgte adresse er færdigt", async ({ page }) => {

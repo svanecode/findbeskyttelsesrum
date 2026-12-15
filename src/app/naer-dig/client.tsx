@@ -146,7 +146,7 @@ export default function ShelterMapClient({ lat, lng, originLabel }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isRetryingBusy, setIsRetryingBusy] = useState(false)
   // Set when results were built while offline or from the worker's saved tiles.
-  const [savedDataNotice, setSavedDataNotice] = useState<{ savedAt: string | null; incomplete: boolean } | null>(null)
+  const [savedDataNotice, setSavedDataNotice] = useState<{ savedAt: string | null; incomplete: boolean; fromNetwork: boolean } | null>(null)
   const [isWidened, setIsWidened] = useState(false)
   const [srMapSelection, setSrMapSelection] = useState('')
   const shelterRefs = useRef<Record<string, HTMLElement | null>>({})
@@ -234,6 +234,9 @@ export default function ShelterMapClient({ lat, lng, originLabel }: Props) {
         // list from the tiles shown, with a notice.
         let tileData = tileResult && !tileResult.incomplete ? tileResult : null
         let shelterData: NearbyResultShelter[]
+        // The server answered the wider search with an error, so the network is
+        // there: the incomplete tile list is then fresh, not a saved copy.
+        let serverSearchFailed = false
         if (tileData) {
           shelterData = tileData.shelters
         } else {
@@ -241,6 +244,7 @@ export default function ShelterMapClient({ lat, lng, originLabel }: Props) {
             shelterData = await fetchWithOneBusyRetry()
           } catch (error) {
             if (!tileResult || tileResult.shelters.length === 0) throw error
+            serverSearchFailed = error instanceof NearbyRequestError
             tileData = tileResult
             shelterData = tileResult.shelters
           }
@@ -259,7 +263,9 @@ export default function ShelterMapClient({ lat, lng, originLabel }: Props) {
           // The browser's own short HTTP cache can answer offline too, so being
           // offline always earns the notice, with a date when the worker knows it.
           const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
-          setSavedDataNotice(tileData && (tileData.savedAt || isOffline || tileData.incomplete) ? { savedAt: tileData.savedAt, incomplete: tileData.incomplete } : null)
+          setSavedDataNotice(tileData && (tileData.savedAt || isOffline || tileData.incomplete)
+            ? { savedAt: tileData.savedAt, incomplete: tileData.incomplete, fromNetwork: serverSearchFailed && !tileData.savedAt && !isOffline }
+            : null)
           trackProductMetric(
             shelterData.length > 0 ? 'nearby_results_loaded' : 'nearby_no_results',
             performance.now() - startedAt,
@@ -442,7 +448,15 @@ export default function ShelterMapClient({ lat, lng, originLabel }: Props) {
           >
             <h2 className="sr-only">Resultater sorteret efter afstand</h2>
 
-            {savedDataNotice && !loadError && !isLoading ? (
+            {savedDataNotice?.fromNetwork && !loadError && !isLoading ? (
+              // The tiles came from the network just now; only the wider search failed.
+              <div className="rounded-lg border border-yellow-600/40 bg-yellow-900/20 p-3 text-sm leading-6 text-yellow-100" role="status">
+                <p className="font-semibold">Listen kan være ufuldstændig</p>
+                <p>
+                  Den bredere søgning kunne ikke gennemføres lige nu, så listen viser kun en del af området. Der kan være BBR-registreringer tættere på, som ikke er med. Prøv igen om lidt.
+                </p>
+              </div>
+            ) : savedDataNotice && !loadError && !isLoading ? (
               <div className="rounded-lg border border-yellow-600/40 bg-yellow-900/20 p-3 text-sm leading-6 text-yellow-100" role="status">
                 <p className="font-semibold">Viser gemte data</p>
                 <p>
