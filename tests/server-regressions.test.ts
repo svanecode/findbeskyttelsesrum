@@ -69,8 +69,13 @@ test("readiness observes an outage after a healthy response and recovers on the 
       await Promise.all(Object.values(workStore.pendingRevalidates));
       assert.equal(failed.status, 503, "a warmed cache must not conceal a failed dependency read");
       assert.deepEqual((await failed.json()).database, { reachable: false });
-      assert.equal(failed.headers.get("Cache-Control"), "private, no-store");
+      assert.equal(failed.headers.get("Cache-Control"), "public, max-age=0, s-maxage=10, must-revalidate");
       unavailable = false;
+      // A failed read is answered from memory for ten seconds, without new reads.
+      assert.equal((await route.GET(healthRequest())).status, 503);
+      assert.equal(reads, 2);
+      const realNow = Date.now;
+      t.mock.method(Date, "now", () => realNow() + 11_000);
       const recovered = await route.GET(healthRequest());
       assert.equal(recovered.status, 200);
       assert.match(recovered.headers.get("Cache-Control") ?? "", /s-maxage=30, must-revalidate/);
@@ -120,7 +125,7 @@ test("a late heartbeat warns, while a missing or day-old heartbeat or missing li
     assert.equal(lateBody.status, "ok");
     assert.deepEqual(lateBody.warnings, ["trusted_operational_heartbeat_is_late"]);
 
-    operationalHealth = { heartbeatFound: true, status: "ok", isFresh: false, ageMinutes: 1_500 };
+    operationalHealth = { heartbeatFound: true, status: "ok", isFresh: false, ageMinutes: 2_200 };
     const stale = await route.GET(healthRequest());
     assert.equal(stale.status, 503);
     assert.deepEqual((await stale.json()).degradationReasons, ["trusted_operational_heartbeat_is_stale"]);
@@ -234,7 +239,7 @@ test("successful moderation and rollback invalidate cached public detail and lis
 test("health and the admin operations page share one heartbeat threshold", async () => {
   const { getOperationalHeartbeatLimits } = await import("../src/lib/operations/heartbeat-limits");
   const { readFile } = await import("node:fs/promises");
-  assert.deepEqual(getOperationalHeartbeatLimits({}), { warningAgeMinutes: 480, hardLimitMinutes: 1_440 });
+  assert.deepEqual(getOperationalHeartbeatLimits({}), { warningAgeMinutes: 480, hardLimitMinutes: 2_160 });
   assert.deepEqual(
     getOperationalHeartbeatLimits({ HEALTH_MAX_OPERATION_AGE_MINUTES: "2000", HEALTH_MAX_OPERATION_HARD_AGE_MINUTES: "60" }),
     { warningAgeMinutes: 2000, hardLimitMinutes: 2000 },

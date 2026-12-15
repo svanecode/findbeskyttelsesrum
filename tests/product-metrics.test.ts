@@ -93,7 +93,7 @@ test("metrics stay private, aggregated and service-only", async () => {
   assert.match(route, /readBoundedRequestText\(request, maximumBodyLength\)/);
   assert.match(client, /credentials: "omit"/);
   assert.match(client, /keepalive: true/);
-  assert.match(monitor, /"Content-Profile": "app_v2"/);
+  assert.match(monitor, /"Accept-Profile": "app_v2"/);
 });
 
 test("the metrics kill switch accepts events without any database work", async () => {

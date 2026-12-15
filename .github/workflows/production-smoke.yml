@@ -2,14 +2,32 @@ name: Production smoke monitoring
 
 on:
   schedule:
-    # GitHub delays scheduled runs by hours under load; health treats a late
-    # heartbeat as a warning and only degrades after 24 hours.
+    # GitHub runs schedules best effort. From 2026-11-10 to 2026-12-14 the one
+    # hourly line gave 91 runs, a median gap of 8.4 hours and a longest gap of
+    # 26.5 hours. The earlier two lines per hour gave gaps of 3 to 6 hours, so
+    # there are two lines again, both away from the busy start of the hour.
+    # Health treats a late heartbeat as a warning and only degrades after 36
+    # hours.
     - cron: "7 * * * *"
+    - cron: "37 * * * *"
+  # Runs started by an event are not throttled like schedules, so the check
+  # also follows the import and the quality workflow. The `smoke` job below
+  # only accepts their scheduled and manual runs.
+  workflow_run:
+    workflows:
+      - Datafordeler importer
+      - Application quality
+    types:
+      - completed
+    branches:
+      - main
   workflow_dispatch:
 
+# A waiting run starts after the current one. Cancelling a running check would
+# make the alert job report a failure that never happened.
 concurrency:
   group: production-smoke
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 # Each job asks for what it needs; nothing is granted to the workflow as a whole.
 permissions: {}
@@ -17,6 +35,13 @@ permissions: {}
 jobs:
   smoke:
     name: Kontroller produktion
+    # A push run of the other workflows can finish before Vercel has deployed
+    # the commit, and the check compares the deployed SHA with `github.sha`.
+    # Pull request runs must never start a job that holds the write secret.
+    if: >-
+      github.event_name != 'workflow_run'
+      || github.event.workflow_run.event == 'schedule'
+      || github.event.workflow_run.event == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -52,7 +77,7 @@ jobs:
   # site could stay silent. `always()` plus the job result covers both.
   alert:
     name: Driftsalarm
-    if: always() && github.event_name == 'schedule'
+    if: always() && github.event_name != 'workflow_dispatch' && needs.smoke.result != 'skipped'
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -76,7 +101,7 @@ jobs:
 
   # GitHub disables scheduled workflows in a public repository after 60 days
   # without repository activity. Calling the "enable" API resets that
-  # inactivity limit for both scheduled workflows. The call is made only when a
+  # inactivity limit for all three scheduled workflows. The call is made only when a
   # scheduled run happens to start in the 03 UTC hour; GitHub delays and skips
   # scheduled runs, so this is roughly weekly, not daily. That is enough for a
   # 60-day limit, but is best effort. Its own job, so only this one call can
@@ -97,4 +122,5 @@ jobs:
           if [[ "$(date -u +%H)" == "03" ]]; then
             gh api -X PUT "repos/$REPO/actions/workflows/datafordeler-import.yml/enable"
             gh api -X PUT "repos/$REPO/actions/workflows/production-smoke.yml/enable"
+            gh api -X PUT "repos/$REPO/actions/workflows/application-quality.yml/enable"
           fi

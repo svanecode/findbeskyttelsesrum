@@ -2,7 +2,7 @@
 
 ## Active production flow
 
-The authoritative importer lives in `tools/datafordeler-importer` and runs every day from `.github/workflows/datafordeler-import.yml`. It reads BBR buildings and enriches them with DAR addresses. The public application reads the resulting `app_v2` public views.
+The authoritative importer lives in `tools/datafordeler-importer` and runs every day from `.github/workflows/datafordeler-import.yml` (scheduled at 03:23 UTC, started later by GitHub). It reads BBR buildings and enriches them with DAR addresses. The public application reads the resulting `app_v2` public views.
 
 ## Safe publication sequence
 
@@ -29,7 +29,7 @@ If source traversal is complete but the atomic publication call fails technicall
 
 ## Derived steps after publication
 
-After a normal import (`--write`, including `--resume-latest`) that publishes, the importer refreshes two derived tables. They run after the publication transaction has committed, so a failure here never changes the published dataset; it is logged as a warning and recorded in the run summary as `derived.path_aliases` and `derived.postal_areas` (`ok` or `failed`). `--finalize-latest` refreshes the path history and the postcodes from registrations too, but skips the DAR postcode lookup, because a recovery has no Datafordeler credentials. A dataset rollback from the admin does not run them, so they follow at the next import. The import alert does not fire on a failed derived step, so read the summary when address search or old links look wrong.
+After a normal import (`--write`, including `--resume-latest`) that publishes, the importer refreshes two derived tables. They run after the publication transaction has committed, so a failure here never changes the published dataset. It is logged as a warning and recorded in the run summary as `derived.path_aliases` and `derived.postal_areas` (`ok` or `failed`). `--finalize-latest` refreshes the path history and the postcodes from registrations too, but skips the DAR postcode lookup, because a recovery has no Datafordeler credentials. A dataset rollback from the admin does not run them, so they follow at the next import. Since 2026-12-14 the workflow step "Kontrollér afledte trin efter publicering" reads `derived` from the summary after the post-write checks and fails the run when a step is not `ok`, so a scheduled run then raises the import alert. The published dataset is still unchanged by such a failure.
 
 1. **Readable path history** (`refresh_shelter_path_aliases_v1()`): records today's readable path of every public registration in `app_v2.shelter_path_aliases` and closes paths that are no longer current (`valid_to`). Earlier paths then redirect to today's path; paths of registrations removed from BBR answer 410.
 2. **Postcodes from registrations** (`refresh_postal_areas_from_registrations_v1()`): sets the mean position of the public registrations in each postcode in `app_v2.postal_areas` and adds their municipality codes. Codes accumulate and are never removed, so a postcode across a municipal border keeps the codes from both sides.
@@ -70,4 +70,10 @@ Write and resume modes require `DATAFORDELER_API_KEY`, `SUPABASE_URL`, and the s
 
 ## Free operations
 
-The flow uses the existing Supabase database and GitHub Actions only. A failed scheduled run opens or updates a GitHub issue labelled `data-import-alert`; the next successful scheduled publication closes it automatically.
+The flow uses the existing Supabase database and GitHub Actions only. A failed scheduled run opens or updates a GitHub issue labelled `data-import-alert`, and the next successful scheduled run closes it automatically.
+
+## Schedule
+
+The import is scheduled once a day at 03:23 UTC (it was 04:00 until 2026-12-14, moved off the busy start of the hour). GitHub started the 04:00 run a median of 8.8 hours (November 2026) to 14.9 hours (December 2026) after its scheduled time, and one failed run then put the data age at about 50 hours against the 48 hour health limit (15 November and 7 December).
+
+A second daily run was considered in the review of 14 December 2026 and rejected. Every publication bumps the public data revision, so two runs a day would rebuild the web app's per-revision caches twice and make crawlers re-read the detail pages twice, against the Free plan's limits. Each publication also creates a snapshot and only the three latest are kept, so the rollback history would cover about a day and a half instead of three days. After a failed run, start the import by hand instead.

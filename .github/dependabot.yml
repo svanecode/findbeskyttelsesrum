@@ -5,14 +5,15 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    # Room for the three grouped PRs next to the deferred majors. With a limit
-    # of 5, four open major PRs and the test-tooling PR used every slot, and the
+    # Room for the three grouped PRs next to single major PRs. With a limit of
+    # 5, four open major PRs and the test-tooling PR used every slot, and the
     # production group (where a `next` patch arrives) could not open.
     open-pull-requests-limit: 10
     groups:
-      # Groups are matched in order and a package joins the first one it
-      # matches, so test tooling must come first: a flaky Playwright or axe
-      # release then only blocks its own PR, not a `next` patch.
+      # A flaky Playwright or axe release must only block its own PR, not a
+      # `next` patch. Listing this group first was not enough: #98, #99 and
+      # #104 carried both packages in the development group. The other groups
+      # therefore exclude them by name, so only this group can hold them.
       test-tooling:
         patterns:
           - "@playwright/test"
@@ -20,18 +21,45 @@ updates:
         update-types:
           - minor
           - patch
+      # `@types/react` and `@types/react-dom` are devDependencies but arrive in
+      # this group's PR (#103). Nothing in this file puts them here: Dependabot
+      # updates a types package together with its library, and `react` and
+      # `react-dom` are production dependencies. That keeps types and runtime
+      # on the same version, so it is left as it is.
       production-minor-and-patch:
         dependency-type: production
+        exclude-patterns:
+          - "@playwright/test"
+          - "@axe-core/playwright"
         update-types:
           - minor
           - patch
       development-minor-and-patch:
         dependency-type: development
+        exclude-patterns:
+          - "@playwright/test"
+          - "@axe-core/playwright"
         update-types:
           - minor
           - patch
-    # Majors (Tailwind 4, ESLint 10, TypeScript 7 …) get their own PRs; see
-    # DEPS-01 in docs/improvement-plan.md before merging one.
+    ignore:
+      # `engines` pins Node 24.x, so the Node types stay on major 24 until the
+      # runtime moves.
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      # Deferred majors (TypeScript 7, Tailwind 4, ESLint 10). See DEPS-01 in
+      # docs/improvement-plan.md. Remove an entry when its upgrade is planned.
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "tailwindcss"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "eslint"
+        update-types:
+          - "version-update:semver-major"
+    # Other majors get their own PRs.
 
   - package-ecosystem: github-actions
     directory: /

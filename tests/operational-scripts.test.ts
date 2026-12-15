@@ -336,7 +336,7 @@ test("only the keep-alive job may write to GitHub Actions, and alerting is its o
   assert.doesNotMatch(header, /actions: write/);
   assert.doesNotMatch(smoke, /actions: write|\/enable|issues: write|raise-alert|close-alert/);
   assert.match(smoke, /permissions:\n {6}contents: read\n {4}steps:/);
-  assert.match(alert, /if: always\(\) && github\.event_name == 'schedule'/);
+  assert.match(alert, /if: always\(\) && github\.event_name != 'workflow_dispatch' && needs\.smoke\.result != 'skipped'/);
   assert.match(alert, /needs: smoke\n/);
   assert.match(alert, /permissions:\n {6}contents: read\n {6}issues: write\n/);
   assert.doesNotMatch(alert, /actions: write/);
@@ -350,6 +350,125 @@ test("only the keep-alive job may write to GitHub Actions, and alerting is its o
   assert.match(keepAlive, /date -u \+%H\)" == "03"/);
   assert.match(keepAlive, /actions\/workflows\/datafordeler-import\.yml\/enable/);
   assert.match(keepAlive, /actions\/workflows\/production-smoke\.yml\/enable/);
+  assert.match(keepAlive, /actions\/workflows\/application-quality\.yml\/enable/);
+});
+
+test("the smoke check has two cron lines, follows other workflows and never cancels a running check", async () => {
+  const workflow = await readFile(new URL(".github/workflows/production-smoke.yml", repositoryRoot), "utf8");
+  const header = workflow.slice(0, workflow.indexOf("\njobs:"));
+  const smoke = workflow.slice(workflow.indexOf("\n  smoke:"), workflow.indexOf("\n  alert:"));
+  assert.equal(header.match(/^ {4}- cron: "\d+ \* \* \* \*"$/gm)?.length, 2);
+  assert.doesNotMatch(header, /cron: "0 /);
+  assert.match(header, /workflow_run:\n {4}workflows:\n {6}- Datafordeler importer\n {6}- Application quality\n {4}types:\n {6}- completed\n {4}branches:\n {6}- main\n/);
+  assert.match(header, /cancel-in-progress: false/);
+  // Pull request and push runs of the other workflows must not start the job with the write secret.
+  assert.match(smoke, /github\.event_name != 'workflow_run'\n {6}\|\| github\.event\.workflow_run\.event == 'schedule'\n {6}\|\| github\.event\.workflow_run\.event == 'workflow_dispatch'\n/);
+  for (const [file, name] of [["datafordeler-import.yml", "Datafordeler importer"], ["application-quality.yml", "Application quality"]]) {
+    const other = await readFile(new URL(`.github/workflows/${file}`, repositoryRoot), "utf8");
+    assert.ok(other.startsWith(`name: ${name}\n`), `${file} keeps the name the smoke workflow listens for`);
+  }
+});
+
+test("the smoke script retries the nearby check like the other network checks", async () => {
+  const script = await readFile(new URL("scripts/monitor/production-smoke.mjs", repositoryRoot), "utf8");
+  for (const label of ["Database og datafriskhed", "Nearby-API", "Kortfliser til søgning på enheden", "Landskortets marker-endpoint"]) {
+    assert.ok(script.includes(`run: async () => retryTransient("${label}", async () => {`), label);
+  }
+});
+
+function runMetricsHealth(url: string, env: Partial<NodeJS.ProcessEnv> = {}) {
+  return execFileAsync("node", [new URL("scripts/monitor/product-metrics-health.mjs", repositoryRoot).pathname], {
+    env: { ...cleanEnv, NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SECRET_KEY: "test-server-key", ...env },
+    timeout: 20_000,
+  });
+}
+
+test("the metrics check looks back 24 hours and fails on one bad hour, not on a spread-out total", async () => {
+  const hour = (hoursBack: number) => new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - hoursBack * 3_600_000).toISOString();
+  let rows: Array<{ metric_hour: string; event_name: string; event_count: number }> = [];
+  const requests: Array<{ url: URL; profile: string | undefined; key: string | undefined }> = [];
+  const server = await serve((request, response) => {
+    requests.push({
+      url: new URL(request.url ?? "/", "http://localhost"),
+      profile: request.headers["accept-profile"] as string | undefined,
+      key: request.headers.apikey as string | undefined,
+    });
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(rows));
+  });
+  try {
+    // 20 errors in each of 23 hours is 460 in total, but no single hour is above 25.
+    rows = Array.from({ length: 23 }, (_, index) => ({ metric_hour: hour(index), event_name: "client_error", event_count: 20 }));
+    rows.push({ metric_hour: hour(1), event_name: "detail_opened", event_count: 900 });
+    const { stdout } = await runMetricsHealth(server.url);
+    assert.match(stdout, /PASS .*1360 hændelser og 460 fejl på 24 timer, højst 20 fejl i en enkelt time/);
+    const first = requests[0]!;
+    assert.equal(first.url.pathname, "/rest/v1/product_metrics_hourly");
+    assert.equal(first.profile, "app_v2");
+    assert.equal(first.key, "test-server-key");
+    assert.equal(first.url.searchParams.get("metric_hour"), `gte.${hour(23)}`);
+
+    // One burst 20 hours ago, split over two error types in the same hour, is still seen.
+    rows = [
+      { metric_hour: hour(20), event_name: "client_error", event_count: 40 },
+      { metric_hour: hour(20), event_name: "nearby_error", event_count: 21 },
+      { metric_hour: hour(2), event_name: "client_error", event_count: 3 },
+    ];
+    await assert.rejects(runMetricsHealth(server.url), (error: unknown) => {
+      const failure = error as { code: number; stderr: string };
+      assert.equal(failure.code, 1);
+      assert.match(failure.stderr, /grænsen på 25 pr\. time inden for de seneste 24 timer: 61 i timen fra /);
+      return true;
+    });
+
+    // The overrides still apply.
+    const relaxed = await runMetricsHealth(server.url, { METRICS_HEALTH_MAX_ERRORS: "61", METRICS_HEALTH_WINDOW_HOURS: "48" });
+    assert.match(relaxed.stdout, /på 48 timer/);
+    assert.equal(requests.at(-1)!.url.searchParams.get("metric_hour"), `gte.${hour(47)}`);
+    await assert.rejects(runMetricsHealth(server.url, { METRICS_HEALTH_WINDOW_HOURS: "73" }), /mellem 1 og 72/);
+
+    rows = [{ metric_hour: hour(1), event_name: "client_error", event_count: -1 }];
+    await assert.rejects(runMetricsHealth(server.url), /ugyldig kontrakt/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("the import job gives the write secrets to single steps only and checks the derived steps last", async () => {
+  const workflow = await readFile(new URL(".github/workflows/datafordeler-import.yml", repositoryRoot), "utf8");
+  const header = workflow.slice(0, workflow.indexOf("\njobs:"));
+  assert.equal(header.match(/^ {4}- cron: "23 (3|15) \* \* \*"$/gm)?.length, 2);
+
+  const job = workflow.slice(workflow.indexOf("\n  import:"), workflow.indexOf("\n  alert:"));
+  const [jobHeader, ...steps] = job.split(/\n {6}- name: /);
+  assert.doesNotMatch(jobHeader!, /secrets\.(SUPABASE_SECRET_KEY|DATAFORDELER_API_KEY)/);
+  const withSecretValue = steps
+    .filter((step) => /: \$\{\{ secrets\.(SUPABASE_SECRET_KEY|DATAFORDELER_API_KEY) \}\}/.test(step))
+    .map((step) => step.slice(0, step.indexOf("\n")));
+  assert.deepEqual(withSecretValue, ["Kør import", "Kontrollér database og website efter skrivning"]);
+  const install = steps.filter((step) => /uv sync|npm ci/.test(step));
+  assert.equal(install.length, 2);
+  for (const step of install) assert.doesNotMatch(step, /secrets\./);
+  assert.match(job, /run: npm ci --ignore-scripts\n/);
+
+  const names = steps.map((step) => step.slice(0, step.indexOf("\n")));
+  const derived = names.indexOf("Kontrollér afledte trin efter publicering");
+  assert.equal(derived, names.indexOf("Kontrollér database og website efter skrivning") + 1);
+  assert.match(steps[derived]!, /if: github\.event_name == 'schedule' \|\| inputs\.dry_run == false \|\| inputs\.finalize_latest == true/);
+  assert.match(steps[derived]!, /jq -e '\(\.derived \/\/ \{\}\) \| all\(\.\[\]; \. == "ok"\)' "\$SUMMARY_PATH"/);
+  assert.doesNotMatch(steps[derived]!, /secrets\.|always\(\)/);
+});
+
+test("Dependabot keeps test tooling in its own group and ignores the deferred majors", async () => {
+  const config = await readFile(new URL(".github/dependabot.yml", repositoryRoot), "utf8");
+  const npm = config.slice(0, config.indexOf("  - package-ecosystem: github-actions"));
+  const exclude = /exclude-patterns:\n {10}- "@playwright\/test"\n {10}- "@axe-core\/playwright"\n/g;
+  assert.equal(npm.match(/^ {6}[a-z-]+:$/gm)?.length, 3, "three npm groups");
+  assert.equal(npm.match(exclude)?.length, 2, "every group but test-tooling excludes the two packages");
+  for (const name of ['"@types/node"', '"typescript"', '"tailwindcss"', '"eslint"']) {
+    assert.ok(npm.includes(`      - dependency-name: ${name}\n        update-types:\n          - "version-update:semver-major"\n`), name);
+  }
+  assert.match(npm, /DEPS-01 in\n? *#? *docs\/improvement-plan\.md/);
 });
 
 test("import concurrency is on the import job only; the audit is its own scheduled job", async () => {
@@ -364,7 +483,9 @@ test("import concurrency is on the import job only; the audit is its own schedul
   const auditJob = quality.slice(quality.indexOf("\n  dependency-audit:"), quality.indexOf("\n  audit-alert:"));
   assert.match(auditJob, /npm audit --omit=dev --audit-level=high/);
   assert.doesNotMatch(auditJob, /if: github\.event_name != 'schedule'/);
-  assert.equal(quality.match(/run: npm audit/g)?.length, 1);
+  // Dev tooling is audited for critical findings on weekly and manual runs only, in the same job.
+  assert.match(auditJob, /if: always\(\) && \(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\)\n {8}run: npm audit --audit-level=critical\n/);
+  assert.equal(quality.match(/run: npm audit/g)?.length, 2);
   assert.equal(quality.match(/^ {4}needs: dependency-audit$/gm)?.length, 1, "only the alert job names the audit job in needs");
   for (const job of ["code-quality", "database-quality", "release-story"]) {
     const start = quality.indexOf(`\n  ${job}:`);
