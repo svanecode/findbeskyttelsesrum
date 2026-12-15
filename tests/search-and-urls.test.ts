@@ -262,6 +262,8 @@ test("a removed registration's page answers with its last address and a nearby s
 
 test("the proxy recognises removed paths from a cached hash list and fails open", async () => {
   const { isRetiredShelterPath, sha256Hex } = await import("../src/lib/retired-shelter-paths");
+  // The list is only fetched from a trusted origin, in production the site's own domain.
+  process.env.VERCEL_ENV = "production";
   const env = "https://findbeskyttelsesrum.dk";
   const removed = await sha256Hex("nyvej-3-8000-aarhus-c");
   let calls = 0;

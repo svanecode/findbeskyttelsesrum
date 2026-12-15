@@ -21,6 +21,37 @@ export const retiredShelterPathsContract = "retired-shelter-paths-v1";
 
 export type RetiredShelterPathsPayload = { contract: typeof retiredShelterPathsContract; hashes: string[] };
 
+const productionOrigin = "https://findbeskyttelsesrum.dk";
+const localHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The origin the proxy may fetch the list from, or null when none is trusted.
+ *
+ * The request's own origin comes from the Host header, which a caller chooses
+ * wherever the ingress does not fix it. A fetched list is kept in memory for
+ * every later request on the instance, so a forged host could make live
+ * registrations answer 410. Production therefore always asks the site's own
+ * domain, a Vercel preview only its own deployment or branch address, and
+ * anything else only a local server. With no trusted origin the list stays
+ * empty and detail pages work as usual.
+ */
+export function trustedRetiredPathsOrigin(
+  requestOrigin: string,
+  environment: Record<string, string | undefined> = process.env,
+): string | null {
+  if (environment.VERCEL_ENV === "production") return productionOrigin;
+  let url: URL;
+  try {
+    url = new URL(requestOrigin);
+  } catch {
+    return null;
+  }
+  const ownHosts = [environment.VERCEL_URL, environment.VERCEL_BRANCH_URL].filter(Boolean);
+  if (ownHosts.includes(url.host)) return url.protocol === "https:" ? url.origin : null;
+  if (!environment.VERCEL && localHostnames.has(url.hostname)) return url.origin;
+  return null;
+}
+
 // A refresh is a CDN hit now, not a database call, so the list is refreshed
 // every ten minutes again (it was an hour while each refresh read the database).
 const refreshAfterMs = 10 * 60 * 1000;
@@ -99,10 +130,12 @@ export async function sha256Hex(value: string) {
 }
 
 /**
- * True when the slug belongs to a registration removed from BBR. `origin` is
- * the site's own origin, where the list route is served.
+ * True when the slug belongs to a registration removed from BBR. The list is
+ * fetched from the site's own route, at an origin trustedRetiredPathsOrigin accepts.
  */
-export async function isRetiredShelterPath(slug: string, origin: string) {
+export async function isRetiredShelterPath(slug: string, requestOrigin: string) {
+  const origin = trustedRetiredPathsOrigin(requestOrigin);
+  if (!origin) return false;
   let current = cache;
   if (!current) {
     const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), firstLoadTimeoutMs));

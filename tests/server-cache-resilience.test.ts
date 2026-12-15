@@ -462,6 +462,8 @@ test("the database read of removed paths is paged and throws instead of returnin
 
 test("the proxy reads removed paths from the site's own route, never the database, and fails open", async (t) => {
   const { isRetiredShelterPath, sha256Hex } = await import("../src/lib/retired-shelter-paths");
+  // The list is only fetched from a trusted origin, in production the site's own domain.
+  process.env.VERCEL_ENV = "production";
   const origin = "https://findbeskyttelsesrum.dk";
   const removed = await sha256Hex("nyvej-3-8000-aarhus-c");
   const urls: string[] = [];
@@ -497,4 +499,45 @@ test("the proxy reads removed paths from the site's own route, never the databas
   assert.equal(urls.length, 3);
   assert.equal(await isRetiredShelterPath("nyvej-3-8000-aarhus-c", origin), true);
   assert.equal(urls.length, 3);
+});
+
+test("the removed-path list is only fetched from an origin the caller cannot choose", async () => {
+  const { trustedRetiredPathsOrigin } = await import("../src/lib/retired-shelter-paths");
+  const site = "https://findbeskyttelsesrum.dk";
+
+  // Production ignores the request's host altogether.
+  assert.equal(trustedRetiredPathsOrigin("https://evil.example", { VERCEL: "1", VERCEL_ENV: "production" }), site);
+  assert.equal(trustedRetiredPathsOrigin(site, { VERCEL: "1", VERCEL_ENV: "production" }), site);
+
+  // A preview only asks its own deployment or branch address, over https.
+  const preview = { VERCEL: "1", VERCEL_ENV: "preview", VERCEL_URL: "app-abc123.vercel.app", VERCEL_BRANCH_URL: "app-git-x.vercel.app" };
+  assert.equal(trustedRetiredPathsOrigin("https://app-abc123.vercel.app", preview), "https://app-abc123.vercel.app");
+  assert.equal(trustedRetiredPathsOrigin("https://app-git-x.vercel.app", preview), "https://app-git-x.vercel.app");
+  assert.equal(trustedRetiredPathsOrigin("http://app-abc123.vercel.app", preview), null);
+  assert.equal(trustedRetiredPathsOrigin("https://evil.example", preview), null);
+  assert.equal(trustedRetiredPathsOrigin("http://localhost:3000", preview), null);
+
+  // Outside Vercel only a local server is trusted.
+  assert.equal(trustedRetiredPathsOrigin("http://localhost:3000", {}), "http://localhost:3000");
+  assert.equal(trustedRetiredPathsOrigin("http://127.0.0.1:3000", {}), "http://127.0.0.1:3000");
+  assert.equal(trustedRetiredPathsOrigin("https://evil.example", {}), null);
+  assert.equal(trustedRetiredPathsOrigin("not a url", {}), null);
+});
+
+test("an untrusted origin never fetches a list and the page stays live", async (t) => {
+  const { isRetiredShelterPath } = await import("../src/lib/retired-shelter-paths");
+  const previous = process.env.VERCEL_ENV;
+  delete process.env.VERCEL_ENV;
+  let fetched = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    fetched += 1;
+    return Response.json({ contract: "retired-shelter-paths-v1", hashes: [] });
+  });
+  try {
+    assert.equal(await isRetiredShelterPath("nyvej-3-8000-aarhus-c", "https://evil.example"), false);
+    assert.equal(fetched, 0);
+  } finally {
+    if (previous === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previous;
+  }
 });
