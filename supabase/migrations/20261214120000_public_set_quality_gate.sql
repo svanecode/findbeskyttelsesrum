@@ -153,6 +153,7 @@ declare
   v_quality_metrics jsonb;
   missing_count integer;
   -- Public-set gate (review of 14 December 2026).
+  current_public_references text[];
   current_public_count integer;
   projected_public_count integer;
   public_missing_count integer;
@@ -264,24 +265,34 @@ begin
   -- the rows that pass app_v2.shelter_public_v2 reach the site. Count what is
   -- public now and what would be public once this run is promoted.
   --
-  -- Now: this source's rows in the public view, and how many of them the
-  -- source no longer returns (they would become missing_from_source and
-  -- answer 410).
-  select
-    count(*)::integer,
-    count(*) filter (
-      where not exists (
-        select 1
-        from app_v2.import_shelter_candidates candidate
-        where candidate.import_run_id = p_import_run_id
-          and candidate.canonical_source_reference = shelter.canonical_source_reference
-      )
-    )::integer
-  into current_public_count, public_missing_count
+  -- Now: this source's rows in the public view, and how many of them are
+  -- absent from the run (they would become missing_from_source and answer
+  -- 410).
+  select array_agg(shelter.canonical_source_reference)
+  into current_public_references
   from app_v2.shelter_public_v2 public_shelter
   join app_v2.shelters shelter on shelter.id = public_shelter.id
   where shelter.canonical_source_name = p_source_name
     and shelter.canonical_source_reference is not null;
+
+  current_public_count := coalesce(cardinality(current_public_references), 0);
+
+  -- A set difference, on purpose. The staging rows have just been written and
+  -- the planner usually believes the table is empty. Any join between the
+  -- candidates and the public view then became a nested loop that rescanned
+  -- the view, or probed the wrong staging index, once per row: 24 seconds to
+  -- more than 10 minutes on a production-sized scratch copy, against the 60
+  -- second limit of the publisher. EXCEPT reads each side once whatever the
+  -- statistics say.
+  select count(*)::integer
+  into public_missing_count
+  from (
+    select unnest(current_public_references)
+    except
+    select candidate.canonical_source_reference
+    from app_v2.import_shelter_candidates candidate
+    where candidate.import_run_id = p_import_run_id
+  ) missing_reference;
 
   -- After: the predicate of app_v2.shelter_public_v2
   -- (20260820105609_moderator_workflow.sql) applied to the candidates as the
@@ -291,6 +302,10 @@ begin
   -- function only runs inside the passed mapping gate). Overrides and
   -- exclusions by shelter id apply to known registrations, exclusions by
   -- source reference and by address apply to the candidate's own values.
+  -- Every join below reaches its table through an index or reads a small
+  -- table, so this query is cheap with or without statistics on the staging
+  -- rows (about 100 ms for 23,600 candidates). Do not join the public view or
+  -- another unindexed subquery in here, see the note above.
   select count(*)::integer
   into projected_public_count
   from app_v2.import_shelter_candidates candidate

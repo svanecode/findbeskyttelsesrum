@@ -184,3 +184,44 @@ Drift:
 ## Ikke dækket
 
 Kortkomponenterne (`ShelterMap`, `ResilientMapTileLayer`), kommunesiderne, samtykkebanneret og mobil-CSS blev ikke gennemgået. Vercels firewall, Supabases auth-indstillinger, egress og UptimeRobot kan ikke læses med de værktøjer, reviewet havde. Vercels fejloversigt rækker kun 7 dage ad gangen, så tallet 62 fra november kan ikke sammenlignes direkte.
+
+## Opfølgning (2026-12-15)
+
+Gennemført 14. og 15. december på branchen `claude/wonderful-bell-8s7g6s`, én commit pr. område. Efter rettelserne: `npm run lint` og `npm run typecheck` rene, `npm test` 273 af 273 (245 før), importerens `pytest` 70 bestået (49 før), `npm audit` uden fund også med udviklingsværktøjer (8 før). Browsertestene for de berørte specs er kørt lokalt i Chromium med 122 bestået og 10 sprunget over. Firefox og WebKit er ikke kørt. Nye migrationer: `20261214120000` til `20261214120400`. De er afprøvet på en lokal Postgres 16.16 med alle 74 migrationer og pgTAP (473 af 473, heraf 98 nye), ikke på Postgres 17 og ikke i produktionen. Intet er kørt i produktionen, og intet er deployet.
+
+| Fund | Status |
+| --- | --- |
+| H1 Produktionskontrollen kører hver 8. time | Rettet i koden: fejlalarmen ser 24 timer tilbage og fejler, når en enkelt time overstiger grænsen på 25. Den hårde heartbeat-grænse er 36 timer. Kontrollen har to tidspunkter i timen (minut 7 og 37) og starter også efter planlagte og manuelle kørsler af importen og kvalitetsworkflowet. Om afstandene bliver kortere, kan kun ses af rigtige kørsler. En dårlig time holder nu alarmen åben i op til 24 timer. **Ejer:** UptimeRobot er stadig den eneste kontrol uden for GitHub. |
+| H2 Dependabot-opdelingen holdt ikke | Rettet i konfigurationen: de to testpakker udelukkes fra de andre grupper, og major-opdateringer af `@types/node`, `typescript`, `tailwindcss` og `eslint` ignoreres med henvisning til DEPS-01. Kan kun bekræftes af Dependabots næste kørsel. **Ejer:** flet #102, #103 og #88. |
+| M1 410-listen giver alle statement timeouts | Rettet i to lag. Appen: proxyen henter listen fra sitets egen rute `/api/app-v2/retired-paths`, som læser databasen én gang pr. dataversion og besvares af CDN'et imellem. Databasen: migration `20261214120100` gemmer 410-stierne i en lille tabel, som opdateres ved publicering, gendannelse og moderering, så læsningen tager under 1 ms mod cirka 230 ms lokalt. Applaget virker uden migrationen. Effekten på de 22 timeouts og de 790 kald er ikke målt. |
+| M2 Kvalitetsportene måler ikke det offentlige datasæt | Rettet i migration `20261214120000`: publiceringen afvises, når det kommende offentlige antal er under 97 % af det nuværende, eller når mere end 2 % af de nuværende offentlige forsvinder. Porten er slået fra, når intet er offentligt. Tilsidesættelse: `approve_public_set_drop_v1(begrundelse, timer)`, kun service role, gælder én publicering og logges. Et reelt fald over grænserne stopper nu den daglige import, til ejeren godkender. Publiceringen tog 2,7 til 3,4 sekunder på 23.600 syntetiske rækker mod 2,1 til 2,5 før. |
+| M3 Timen efter importen | Rettet: de to nyeste dataversioner holdes i hukommelsen, hver sidelæsning har en tidsgrænse på 8 sekunder, og der læses to sider ad gangen i stedet for fire. Valget af to er et skøn ud fra koden, ikke en måling. |
+| M4 Kort og søgning fejler, når databasen er nede | Delvist rettet: kort og fliser svarer fra hukommelsen med `s-maxage=60`, når versionsopslaget fejler. Flisernes etiketter kommer stadig fra datacachen, så et cache-miss under et nedbrud giver fortsat 502. |
+| M5 Gemte resultater uden net | Rettet: linket "Se gemte resultater for <adresse>" vises, når der findes en gemt søgning. Ikke afprøvet med service workeren aktiv. |
+| M6 Koordinater grænsetjekkes ikke | Rettet i importeren: punkter uden for Danmark, ikke-endelige værdier og misdannet tekst giver en registrering uden position. Migration `20261214120200` bruger samme koordinatfilter i begge led af postnummeropdateringen. Et fejlet afledt trin fejler nu importkørslen efter publiceringen og giver dermed alarm. |
+| M7 Nøgler til alle installationstrin | Rettet: de to nøgler gives kun til de trin, der bruger dem, og `npm ci` kører med `--ignore-scripts`. |
+| M8 Ustabil test i `search-flow.spec.ts` | Rettet: testen venter på forslagene til den nye tekst og kontrollerer sluttilstanden. 4 af 4 lokale kørsler bestod. |
+| M9 Firefox-nedbruddet | Ikke undersøgt. Playwright står fortsat på 1.62.1. |
+| M10 #100's datasti uden test | Rettet: `tests/server-cache-resilience.test.ts` med 16 test. |
+| M11 Én fejlet import skubber dataalderen forbi 48 timer | Delvist: importen er flyttet fra kl. 04:00 til 03:23 UTC. En anden daglig kørsel blev overvejet og fravalgt, fordi hver publicering skifter dataversion, så cacherne ville blive genopbygget to gange i døgnet, og gendannelseshistorikken ville falde fra cirka tre døgn til halvandet. Efter en fejlet kørsel startes importen i hånden. |
+| M12 `main` uden branch-beskyttelse | **Ejer.** Kan kun slås til i GitHubs indstillinger. |
+| M13 Én 502 gav alarm i 5,4 timer | Rettet: nærhedstjekket har genforsøg. |
+
+Lave fund rettet: 410-sidens link bærer koordinater og adresse i URL-fragmentet, som ikke sendes til serveren (gamle links med forespørgsel virker stadig), `/api/health` kan caches i 10 sekunder ved 503, "andre registreringer" falder tilbage til postnummeret efter en fejlet listeindlæsning, den brede søgning har sin egen tekst, når den fejler ("Listen kan være ufuldstændig"), knappen på `/kort` hedder "Prøv igen", de to tastaturtekster på `/kort` siger det samme, en hængende navigation til `/naer-dig` viser "Åbner resultaterne …" og overgår efter 4 sekunder til et almindeligt sideskift, fejlfilteret afviser udvidelsers beskedfejl og `ethereum`-fejl uden for sitets egne filer, keep-alive dækker `application-quality.yml`, `scripts/apply-migrations.sh` henviser til README, en ugentlig audit ser også kritiske fund i udviklingsværktøjer, `get_country_map_features_public_v1` kan ikke længere kaldes af anon (migration `20261214120400`), en gendannelse sender ikke længere nyere registreringer på 410-listen (migration `20261214120300`, de svarer 404 til næste import), og `docs/data/schema.md` nævner de nyere funktioner. Dokumentationen er rettet på alle punkter under "Dokumentation, der ikke passer".
+
+Lave fund ladt være: grænse for `/api/errors` pr. klient, grænse for ukendte stier under `/beskyttelsesrum/`, tidsstyrede rettelser uden versionsskift, importens omskrivning af alle rækker, de 98 ubrugte indekser og de 19 MB fra den fejlede kørsel 7. december (kræver en ejerbeslutning), sitemappets fulde scanninger og udløbet af versionsnøglede cacheposter efter 24 timer.
+
+Kendte følger af rettelserne:
+- Uden for Vercel kunne en forfalsket Host-header forgifte en instans' 410-liste, fordi proxyen henter listen fra forespørgslens egen oprindelse. På Vercel sætter platformen værten.
+- Hver modereringsskrivning genberegner nu 410-listen i sin transaktion, cirka 0,6 sekund i produktionen ud fra den målte tid for funktionen.
+- En tidsstyret rettelse, hvis datoer passerer uden en skrivning, når først 410-tabellen ved næste import.
+
+**Ejeropgaver:**
+
+1. Flet #102, #103 og #88. Luk #89. #93 og #94 kan flettes efter rebase og grøn CI.
+2. Kør migrationerne `20261214120000` til `20261214120400` i produktionen i rækkefølge, efter at CI (pgTAP på Postgres 17 og browsertestene) er grøn, og uden for importvinduet. `120300` kræver `120100`. Appen behøver ikke være deployet før eller efter.
+3. Stadig åben fra 1. november: bekræft, at UptimeRobot kontrollerer `https://findbeskyttelsesrum.dk/api/health`.
+4. Stadig åben fra 10. november: tjek egress i Supabase-dashboardet.
+5. Ny: slå branch-beskyttelse til på `main` med de tre kvalitetsjob som krav.
+6. Ny: mål API-kald og statement timeouts igen et døgn efter deploy. Målet er højst 29.600 kald og 0 timeouts.
+7. Ny: tilmeld Adressevælgers notifikationsservice før skiftet til personlige tokens.

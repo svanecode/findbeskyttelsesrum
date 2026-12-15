@@ -48,8 +48,19 @@ language sql as $$
   from generate_series(p_from, p_to) number;
 $$;
 
+-- Everything in this file happens at one now(). Snapshot retention keeps the
+-- three newest publications by published_at, so give the ledger distinct
+-- times: before each publication or rollback, the earlier ones age an hour.
+create function pg_temp.gate_age_ledger() returns void
+language sql as $$
+  update app_v2.dataset_publications
+  set published_at = published_at - interval '1 hour', created_at = created_at - interval '1 hour'
+  where source_name = 'datafordeler-bbr-dar';
+$$;
+
 create function pg_temp.gate_publish(p_no integer) returns jsonb
 language sql as $$
+  select pg_temp.gate_age_ledger();
   select app_v2.retry_completed_datafordeler_publication_v1(
     ('49000000-0000-0000-0000-' || lpad(p_no::text, 12, '0'))::uuid);
 $$;
@@ -168,6 +179,7 @@ where import_run_id = '49000000-0000-0000-0000-000000000005' and canonical_sourc
 update app_v2.import_shelter_candidates set capacity = 30
 where import_run_id = '49000000-0000-0000-0000-000000000005'
   and canonical_source_reference in ('gate-3', 'gate-5');
+select pg_temp.gate_age_ledger();
 set local role service_role;
 select is(
   app_v2.retry_completed_datafordeler_publication_v1('49000000-0000-0000-0000-000000000005')->>'status',
@@ -288,6 +300,7 @@ insert into auth.users (id, aud, role, email) values
 insert into app_v2.moderator_accounts (auth_user_id, provider, provider_subject, provider_login, role)
 values ('96000000-0000-4000-8000-000000000001', 'github', 'gate-owner', 'gate-owner', 'owner');
 
+select pg_temp.gate_age_ledger();
 select isnt(
   app_v2.rollback_dataset_publication_as_owner_v1(
     (select id from app_v2.dataset_publications
