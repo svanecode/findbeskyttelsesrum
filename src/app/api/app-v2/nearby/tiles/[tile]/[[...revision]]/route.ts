@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { nearbyTileContract, parseTileKey, revisionCounter, type NearbyTilePayload } from "@/lib/nearby/tiles";
 import { getAppV2PublicDataRevision, getAppV2PublicNearbyTile } from "@/lib/supabase/app-v2-queries";
+import { getAppV2CountryMarkerRevisionsInMemory } from "@/lib/supabase/queries/country-map";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,6 +19,33 @@ const sharedCacheControl = "public, max-age=60, s-maxage=300, stale-while-revali
 // from before a publication. The database cost is the same: the rows are read
 // once per revision; only the route runs again each hour.
 const pinnedCacheControl = "public, max-age=3600, s-maxage=3600";
+
+// A tile answered from memory while the revision could not be confirmed
+// (database down). Short, so a confirmed answer replaces it soon afterwards.
+const unconfirmedCacheControl = "public, max-age=30, s-maxage=60";
+
+function tilePayload(
+  tile: string,
+  revision: string,
+  { markers, labels }: Awaited<ReturnType<typeof getAppV2PublicNearbyTile>>,
+): NearbyTilePayload {
+  return {
+    contract: nearbyTileContract,
+    tile,
+    revision,
+    labels,
+    rows: markers.map((marker) => [
+      marker.slug,
+      marker.addressLine1,
+      marker.postalCode,
+      marker.city,
+      marker.latitude,
+      marker.longitude,
+      marker.capacity,
+      marker.sourceApplicationCode,
+    ]),
+  };
+}
 
 function noStore(body: Record<string, unknown>, status: number) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -53,7 +81,26 @@ export async function GET(
     // The tile is built from several reads. If an import or moderation change
     // lands in between, the rows could mix two datasets, so the revision is
     // read before and after and a changed revision is never cached.
-    const revisionBefore = await getAppV2PublicDataRevision();
+    let revisionBefore: { cacheKey: string };
+    try {
+      revisionBefore = await getAppV2PublicDataRevision();
+    } catch (error) {
+      // With the database down the instance may still hold the whole list.
+      // The tile is then cut from the newest revision in memory (a pinned
+      // tile only from its own revision) and shared briefly; whether that
+      // revision is still current cannot be known, so 409 is never answered here.
+      const held = getAppV2CountryMarkerRevisionsInMemory();
+      const heldRevision = pinnedRevision === null
+        ? held[0]
+        : held.find((revision) => revisionCounter(revision) === pinnedRevision);
+      if (!heldRevision) throw error;
+      console.error("[nearby-tiles] Revision lookup failed, answering from memory:",
+        error instanceof Error ? error.name : "unknown");
+      const tileRows = await getAppV2PublicNearbyTile(heldRevision, parsed.bounds);
+      return NextResponse.json(tilePayload(tile, heldRevision, tileRows), {
+        headers: { "Cache-Control": unconfirmedCacheControl },
+      });
+    }
     const currentRevision = revisionCounter(revisionBefore.cacheKey);
     if (pinnedRevision !== null && pinnedRevision !== currentRevision) {
       return noStore({ error: "Dataversionen er ikke længere aktuel.", currentRevision }, 409);
@@ -61,28 +108,12 @@ export async function GET(
     // The rows are shared per revision: the CDN copy expires every five
     // minutes, but refilling it does not read the database again. The tile is
     // cut from the revision's cached list of public registrations.
-    const { markers, labels } = await getAppV2PublicNearbyTile(revisionBefore.cacheKey, parsed.bounds);
+    const tileRows = await getAppV2PublicNearbyTile(revisionBefore.cacheKey, parsed.bounds);
     const revision = await getAppV2PublicDataRevision();
     if (revision.cacheKey !== revisionBefore.cacheKey) {
       return noStore({ error: "Datasættet blev opdateret. Prøv igen." }, 503);
     }
-    const payload: NearbyTilePayload = {
-      contract: nearbyTileContract,
-      tile,
-      revision: revision.cacheKey,
-      labels,
-      rows: markers.map((marker) => [
-        marker.slug,
-        marker.addressLine1,
-        marker.postalCode,
-        marker.city,
-        marker.latitude,
-        marker.longitude,
-        marker.capacity,
-        marker.sourceApplicationCode,
-      ]),
-    };
-    return NextResponse.json(payload, {
+    return NextResponse.json(tilePayload(tile, revision.cacheKey, tileRows), {
       headers: { "Cache-Control": pinnedRevision === null ? sharedCacheControl : pinnedCacheControl },
     });
   } catch (error) {

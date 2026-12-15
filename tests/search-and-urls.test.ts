@@ -254,18 +254,20 @@ test("a removed registration's page answers with its last address and a nearby s
   const html = retiredShelterHtml({ addressLine1: "Nyvej <3>", postalCode: "8000", city: "Aarhus C", latitude: 56.15, longitude: 10.2 });
   assert.match(html, /Registreringen findes ikke længere i BBR/);
   assert.match(html, /Nyvej &#60;3&#62;, 8000 Aarhus C/);
-  assert.match(html, /href="\/naer-dig\?lat=56\.15&#38;lng=10\.2&#38;q=Nyvej\+%3C3%3E%2C\+8000\+Aarhus\+C"/);
+  // Position and address are in the fragment, which is never sent to the server.
+  assert.match(html, /href="\/naer-dig#lat=56\.15&#38;lng=10\.2&#38;q=Nyvej\+%3C3%3E%2C\+8000\+Aarhus\+C"/);
+  assert.doesNotMatch(html, /naer-dig\?/);
   assert.match(retiredShelterHtml(null), /href="\/"/);
 });
 
 test("the proxy recognises removed paths from a cached hash list and fails open", async () => {
   const { isRetiredShelterPath, sha256Hex } = await import("../src/lib/retired-shelter-paths");
-  const env = { url: "https://example.supabase.co", publishableKey: "key" };
+  const env = "https://findbeskyttelsesrum.dk";
   const removed = await sha256Hex("nyvej-3-8000-aarhus-c");
   let calls = 0;
   globalThis.fetch = (async () => {
     calls += 1;
-    return Response.json([{ path_hash: removed }]);
+    return Response.json({ contract: "retired-shelter-paths-v1", hashes: [removed] });
   }) as typeof fetch;
 
   assert.equal(await isRetiredShelterPath("nyvej-3-8000-aarhus-c", env), true);

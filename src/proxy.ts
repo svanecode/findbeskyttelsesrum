@@ -24,13 +24,9 @@ export async function proxy(request: NextRequest) {
     } catch {
       // Keep the raw segment; the page answers 404 for it.
     }
-    let env: { url: string; publishableKey: string } | null = null
-    try {
-      env = getSupabasePublicEnv()
-    } catch {
-      env = null
-    }
-    if (env && (await isRetiredShelterPath(slug, env))) {
+    // The list comes from this site's own route through the CDN, never from
+    // the database (see src/lib/retired-shelter-paths.ts).
+    if (await isRetiredShelterPath(slug, request.nextUrl.origin)) {
       const target = request.nextUrl.clone()
       target.pathname = `/beskyttelsesrum/${encodeURIComponent(slug)}/fjernet`
       response = NextResponse.rewrite(target, { request })

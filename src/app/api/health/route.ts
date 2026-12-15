@@ -13,6 +13,7 @@ export const runtime = "nodejs";
 const defaultMaximumDataAgeHours = 48;
 const defaultMinimumPublicRegistrations = 500;
 const healthDependencyCacheSeconds = 30;
+const healthFailureCacheSeconds = 10;
 
 async function readHealthDependencies(maximumOperationalAgeMinutes: number) {
   // Readiness must observe failed reads. A stale-while-revalidate data cache
@@ -37,13 +38,19 @@ function validDate(value: string | null) {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
+// The last read that threw (database unreachable), with its answer.
+let lastFailedRead: { at: number; body: Record<string, unknown> } | null = null;
+
 function healthResponse(body: Record<string, unknown>, status = 200) {
   return Response.json(body, {
     status,
     headers: {
+      // A failing check is shared for a few seconds too: uncached, every poll
+      // of a struggling database added four more reads to it. Kept short so
+      // recovery shows at once; browsers never reuse it (max-age=0).
       "Cache-Control": status === 200
         ? `public, max-age=0, s-maxage=${healthDependencyCacheSeconds}, must-revalidate`
-        : "private, no-store",
+        : `public, max-age=0, s-maxage=${healthFailureCacheSeconds}, must-revalidate`,
     },
   });
 }
@@ -76,6 +83,12 @@ export async function GET(request: Request) {
     builtAt: process.env.SITE_BUILD_TIMESTAMP ?? null,
     environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "unknown",
   };
+
+  // Vercel's CDN may not keep a 503 whatever its headers say, so the instance
+  // itself also answers from the last failed read for the same few seconds.
+  if (lastFailedRead && Date.now() - lastFailedRead.at < healthFailureCacheSeconds * 1000) {
+    return healthResponse(lastFailedRead.body, 503);
+  }
 
   try {
     const { stats, publication, dataRevision, operationalHealth } = await readHealthDependencies(
@@ -161,14 +174,13 @@ export async function GET(request: Request) {
     return healthResponse(body, status === "ok" ? 200 : 503);
   } catch (error) {
     console.error("[health] Public database check failed:", error instanceof Error ? error.name : "unknown");
-    return healthResponse(
-      {
-        status: "error",
-        checkedAt,
-        application,
-        database: { reachable: false },
-      },
-      503,
-    );
+    const body = {
+      status: "error",
+      checkedAt,
+      application,
+      database: { reachable: false },
+    };
+    lastFailedRead = { at: Date.now(), body };
+    return healthResponse(body, 503);
   }
 }
