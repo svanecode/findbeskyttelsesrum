@@ -46,7 +46,9 @@ Browseren henter et bufferområde omkring det synlige kort (20 % margen), rundet
 - En lokal og delt databasebaseret rate limit beskytter endpointet uden en betalt cachetjeneste.
 - Den syntetiske produktionskontrol kræver, at landsvisningen returnerer klynger med konsistente totaler.
 
-## Lokal integrationsmåling
+## Historisk lokal måling af databasefunktionen
+
+Målingen her gælder databasefunktionen `get_country_map_features_public_v1`, som appen ikke har kaldt siden 30. november 2026 (#100). I dag læser appen `app_v2.country_marker_public_v2` én gang pr. datarevision og beregner celler og klynger i `src/lib/maps/country-map-features.ts`, se "Hvor beregningen sker" ovenfor. Tallene siger derfor intet om de nuværende svartider.
 
 En isoleret Postgres 15-kørsel med 10.000 offentlige testregistreringer gav ved zoom 7:
 
@@ -55,4 +57,4 @@ En isoleret Postgres 15-kørsel med 10.000 offentlige testregistreringer gav ved
 - cirka 70 KB JSONB mod cirka 3,0 MB for den fulde markørliste
 - cirka 42 ms databasekørsel i den kolde, syntetiske test
 
-Tallene er en regressionsbaseline for kontrakten, ikke et løfte om identiske produktionstider.
+Tallene var en regressionsbaseline for databasefunktionens kontrakt. De er bevaret som historik og skal ikke bruges som mål for den nuværende løsning.

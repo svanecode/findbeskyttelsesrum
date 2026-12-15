@@ -9,11 +9,17 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 }
 
-/** The last address and the link to search near it, shared by both 410 renderings. */
+/**
+ * The last address and the link to search near it, shared by both 410
+ * renderings. The position and address travel in the URL fragment, which the
+ * browser never sends to the server (rule 8 in docs/improvement-plan.md: no
+ * coordinates or addresses in URLs that reach logs). /naer-dig reads the
+ * fragment and removes it at once (readInitialSearch in map-wrapper.tsx).
+ */
 export function retiredShelterSearchLink(shelter: RetiredShelter | null) {
   const address = shelter ? `${shelter.addressLine1}, ${shelter.postalCode} ${shelter.city}` : null;
   const href = shelter && shelter.latitude !== null && shelter.longitude !== null
-    ? `/naer-dig?${new URLSearchParams({ lat: String(shelter.latitude), lng: String(shelter.longitude), q: address! }).toString()}`
+    ? `/naer-dig#${new URLSearchParams({ lat: String(shelter.latitude), lng: String(shelter.longitude), q: address! }).toString()}`
     : "/";
   const label = address ? `Find registreringer nær ${address}` : "Søg efter registreringer nær en adresse";
   return { address, href, label };

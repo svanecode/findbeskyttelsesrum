@@ -290,8 +290,8 @@ const readRelatedByPostcodeAndMunicipality = cachedPerRevision("related-shelters
  * shelter_public_v2 with coordinates), so every public registration counts,
  * without the nearby page's eligibility rules.
  *
- * Without coordinates, or with none within 20 km, the old order (same
- * postcode, then the municipality) is used.
+ * Without coordinates, with none within 20 km, or when the tiles cannot be
+ * read, the old order (same postcode, then the municipality) is used.
  *
  * Not itself wrapped in cachedPerRevision: Next.js skips the data cache for a
  * cached read nested inside another, so the tile reads must be top level.
@@ -310,18 +310,28 @@ export async function getAppV2PublicRelatedShelters(input: {
 
   if (typeof input.latitude === "number" && typeof input.longitude === "number") {
     const origin = { latitude: input.latitude, longitude: input.longitude };
-    const tiles = await Promise.all(
-      relatedTilesAround(origin.latitude, origin.longitude)
-        .map((tile) => getCachedAppV2PublicNearbyTile(tile.bounds)),
-    );
-    const nearest = rankRelatedFromTileMarkers(
-      tiles.flatMap((tile) => tile.markers),
-      origin,
-      input.slug,
-      limit,
-      relatedRadiusMeters,
-    );
-    if (nearest.length > 0) return nearest.map(normalizeRelatedShelter);
+    try {
+      const tiles = await Promise.all(
+        relatedTilesAround(origin.latitude, origin.longitude)
+          .map((tile) => getCachedAppV2PublicNearbyTile(tile.bounds)),
+      );
+      const nearest = rankRelatedFromTileMarkers(
+        tiles.flatMap((tile) => tile.markers),
+        origin,
+        input.slug,
+        limit,
+        relatedRadiusMeters,
+      );
+      if (nearest.length > 0) return nearest.map(normalizeRelatedShelter);
+    } catch (error) {
+      // The tiles need the whole list of registrations; when that load fails
+      // the page caught the error and kept an empty related list for an hour.
+      // The postcode read below is small and usually cached per revision.
+      console.error(
+        "[related-shelters] Tile read failed, using the postcode fallback:",
+        error instanceof Error ? error.name : "unknown",
+      );
+    }
   }
 
   return readRelatedByPostcodeAndMunicipality({

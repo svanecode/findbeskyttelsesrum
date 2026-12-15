@@ -2,7 +2,12 @@ name: Datafordeler importer
 
 on:
   schedule:
-    - cron: "0 4 * * *"
+    # Away from the busy start of the hour: GitHub started the 04:00 run a
+    # median of 8.8 to 14.9 hours late in November and December 2026. One run
+    # a day on purpose. Every publication is a new public data revision, so a
+    # second run would rebuild the web app's per-revision caches twice a day
+    # and halve the rollback history (see docs/data/import-flow.md).
+    - cron: "23 3 * * *"
   pull_request:
     paths:
       - ".github/workflows/datafordeler-import.yml"
@@ -92,10 +97,10 @@ jobs:
     defaults:
       run:
         working-directory: tools/datafordeler-importer
+    # No secret is set for the whole job: `uv sync` and `npm ci` run code from
+    # packages, so the two keys are given only to the steps that use them.
     env:
-      DATAFORDELER_API_KEY: ${{ secrets.DATAFORDELER_API_KEY }}
       SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
-      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
       SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
       DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
       MAX_PAGES: ${{ github.event_name == 'schedule' && '' || inputs.max_pages }}
@@ -117,10 +122,14 @@ jobs:
           python -m pip install "uv==0.8.22"
           uv sync --frozen
 
+      # Only whether each secret is set reaches this step, not its value.
       - name: Kontrollér godkendelse og hemmeligheder
         shell: bash
+        env:
+          HAS_DATAFORDELER_API_KEY: ${{ secrets.DATAFORDELER_API_KEY != '' }}
+          HAS_SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY != '' }}
         run: |
-          if [[ "$FINALIZE_LATEST" != "true" && -z "$DATAFORDELER_API_KEY" ]]; then
+          if [[ "$FINALIZE_LATEST" != "true" && "$HAS_DATAFORDELER_API_KEY" != "true" ]]; then
             echo "GitHub-hemmeligheden DATAFORDELER_API_KEY mangler." >&2
             exit 1
           fi
@@ -130,7 +139,7 @@ jobs:
               echo "Produktionsskrivning kræver den præcise bekræftelse SKRIV_PRODUKTION." >&2
               exit 1
             fi
-            if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_SECRET_KEY" ]]; then
+            if [[ -z "$SUPABASE_URL" || "$HAS_SUPABASE_SECRET_KEY" != "true" ]]; then
               echo "NEXT_PUBLIC_SUPABASE_URL eller SUPABASE_SECRET_KEY mangler." >&2
               exit 1
             fi
@@ -142,6 +151,9 @@ jobs:
 
       - name: Kør import
         shell: bash
+        env:
+          DATAFORDELER_API_KEY: ${{ secrets.DATAFORDELER_API_KEY }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           args=(--write)
           if [[ "$FINALIZE_LATEST" == "true" ]]; then
@@ -169,7 +181,10 @@ jobs:
       - name: Installér webprojektets låste afhængigheder
         if: github.event_name == 'schedule' || inputs.dry_run == false || inputs.finalize_latest == true
         working-directory: .
-        run: npm ci
+        # The checks below run tsx and plain Node. Neither needs an install
+        # script (esbuild ships its binary as an optional package), so no
+        # package gets to run code during the install.
+        run: npm ci --ignore-scripts
 
       - name: Kontrollér database og website efter skrivning
         if: github.event_name == 'schedule' || inputs.dry_run == false || inputs.finalize_latest == true
@@ -184,6 +199,24 @@ jobs:
           npm run parity:municipalities
           npm run read:app-v2-sanity
           npm run monitor:production
+
+      # The derived tables are refreshed after the publication has committed,
+      # and a failure there is only a warning in the importer. This step turns
+      # it into a failed run, after the checks above so they are never skipped.
+      # It holds no secret.
+      - name: Kontrollér afledte trin efter publicering
+        if: github.event_name == 'schedule' || inputs.dry_run == false || inputs.finalize_latest == true
+        shell: bash
+        run: |
+          if [[ ! -f "$SUMMARY_PATH" ]]; then
+            echo "Importopsummeringen mangler, så de afledte trin kan ikke kontrolleres." >&2
+            exit 1
+          fi
+          if ! jq -e '(.derived // {}) | all(.[]; . == "ok")' "$SUMMARY_PATH" > /dev/null; then
+            echo "Mindst ét afledt trin efter publiceringen fejlede:" >&2
+            jq '.derived' "$SUMMARY_PATH" >&2
+            exit 1
+          fi
 
       - name: Vis hemmelighedsfri opsummering
         if: always()

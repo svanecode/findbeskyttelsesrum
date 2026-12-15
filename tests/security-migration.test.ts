@@ -379,6 +379,14 @@ test("country map clustering is bounded, public-read-only and least privilege", 
   assert.match(sql, /revoke all on function app_v2\.get_country_map_features_public_v1[\s\S]+from public/);
   assert.match(sql, /grant execute on function app_v2\.get_country_map_features_public_v1[\s\S]+to anon, authenticated, service_role/);
   assert.doesNotMatch(sql, /security definer/);
+
+  // The app stopped calling it in #100 (the map is built from the per-revision
+  // list), so the grant above is history: anon can no longer run the scan.
+  const revoke = (await readFile(
+    new URL("../supabase/migrations/20261214120400_revoke_unused_country_map_rpc.sql", import.meta.url),
+    "utf8",
+  )).toLowerCase();
+  assert.match(revoke, /revoke execute on function app_v2\.get_country_map_features_public_v1[\s\S]+from public, anon, authenticated/);
 });
 
 test("completed import recovery is service-only after the guarded migration recovery", async () => {

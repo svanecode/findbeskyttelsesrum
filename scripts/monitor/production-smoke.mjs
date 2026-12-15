@@ -182,7 +182,7 @@ const checks = [
   },
   {
     name: "Nearby-API",
-    run: async () => {
+    run: async () => retryTransient("Nearby-API", async () => {
       const legacyGet = await request(`${baseUrl}/api/app-v2/nearby/grouped?lat=55.6761&lng=12.5683`);
       if (legacyGet.status !== 405) {
         throw new Error(`Nearby GET skulle være lukket med 405, men svarede ${legacyGet.status}.`);
@@ -200,7 +200,7 @@ const checks = [
         throw new Error("Nearby-API'et returnerede en uventet kontrakt eller tomt resultat.");
       }
       return `${payload.results.length} resultater med korrekt kontrakt`;
-    },
+    }),
   },
   {
     name: "Kortfliser til søgning på enheden",

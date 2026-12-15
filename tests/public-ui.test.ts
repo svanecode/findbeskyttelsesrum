@@ -505,7 +505,7 @@ test("titles, headings and map help use the agreed wording", async () => {
   ]);
   assert.match(home, /title: 'Find beskyttelsesrum nær dig \| Find Beskyttelsesrum'/);
   assert.match(home, /absoluteTitle: true/);
-  assert.match(kort, /Kortet kan ikke bruges med tastatur\. Brug/);
+  assert.match(kort, /Kortet kan flyttes med tastaturet, men adresserne kan kun åbnes fra/);
   assert.match(kort, /href="\/kommune"/);
   assert.match(municipalityView, />Beskyttelsesrum i \{municipality\.name\}</);
   assert.match(municipalityMetadata, /`Beskyttelsesrum i \$\{kommuneName\}/);

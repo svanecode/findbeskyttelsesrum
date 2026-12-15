@@ -413,7 +413,7 @@ export default function CountryMap({
         role="alert"
       >
         <p className="text-gray-200">Kortdata kunne ikke indlæses lige nu.</p>
-        <p className="mt-2 max-w-md text-sm text-gray-400">Prøv at genindlæse siden, eller gå til forsiden og søg adresse eller placering.</p>
+        <p className="mt-2 max-w-md text-sm text-gray-400">Prøv igen, eller gå til forsiden og søg adresse eller placering.</p>
         <div className="mt-6 flex w-full max-w-sm flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
           <button
             type="button"
@@ -423,7 +423,7 @@ export default function CountryMap({
             }}
             className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-white px-4 py-3 text-sm font-semibold text-black transition hover:bg-gray-200"
           >
-            Genindlæs siden
+            Prøv igen
           </button>
           <Link
             href="/"
@@ -537,7 +537,7 @@ export default function CountryMap({
       >
         <p className="max-w-3xl">
           {/* Arrow keys only matter with a keyboard; touch screens skip the sentence. */}
-          <span className="[@media(pointer:coarse)]:hidden">Flyt kortet med piletasterne og zoom med plus eller minus. </span>
+          <span className="[@media(pointer:coarse)]:hidden">Kortet kan flyttes med piletasterne og zoomes med plus eller minus, men adresserne kan kun åbnes fra søgningen eller kommuneoversigten. </span>
           Foretrækker du en liste, kan du søge efter adresse eller vælge kommune.
         </p>
         <div className="flex flex-col gap-2 min-[420px]:flex-row">

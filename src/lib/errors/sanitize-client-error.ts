@@ -89,6 +89,32 @@ function stackIsOnlyBrowserExtensionFrames(stack: unknown) {
 }
 
 /**
+ * Errors from the messaging API of browser extensions (chrome.runtime /
+ * browser.runtime). The site never calls it. In production (review 5,
+ * 14 Dec 2026) "Invalid call to runtime.sendMessage(). Tab not found."
+ * arrived as an unhandled rejection whose stack was the site's own chunk:
+ * the rejection reason was not an Error, so the reporter built the Error
+ * (and its stack) itself. The stack rule above cannot see those.
+ */
+const extensionMessagingPattern = /\bruntime\.(?:sendMessage|connect)\b|\bExtension context invalidated\b|\bReceiving end does not exist\b|\bmessage (?:port|channel) closed before a response was received\b/i;
+
+/** Globals that crypto-wallet extensions inject into every page. The site uses none of them. */
+const walletGlobalPattern = /\b(?:window\.)?ethereum\b/i;
+
+/**
+ * A wallet extension failing on its own injected global, e.g. "Cannot
+ * redefine property: ethereum". Inline injected code reports the page URL as
+ * its filename, so the filename rule below lets it through. A window error
+ * located in one of the site's own bundles (/_next/) is kept, whatever it says.
+ */
+function isWalletGlobalNoise(message: string, context: unknown) {
+  if (!walletGlobalPattern.test(message)) return false;
+  if (!context || typeof context !== "object" || Array.isArray(context)) return true;
+  const { filename } = context as Record<string, unknown>;
+  return typeof filename !== "string" || !filename.includes("/_next/");
+}
+
+/**
  * Browser noise that says nothing about the site's own code. In production
  * (Vercel logs, 1 Nov 2026) about four in five reports were window errors
  * without a script URL from the page: the browser's muted cross-origin
@@ -99,6 +125,8 @@ function stackIsOnlyBrowserExtensionFrames(stack: unknown) {
 function isForeignBrowserNoise(message: string, context: unknown, stack?: unknown) {
   if (message === "Script error." || message === "Script error") return true;
   if (stackIsOnlyBrowserExtensionFrames(stack)) return true;
+  if (extensionMessagingPattern.test(message)) return true;
+  if (isWalletGlobalNoise(message, context)) return true;
   if (!context || typeof context !== "object" || Array.isArray(context)) return false;
 
   const { type, filename } = context as Record<string, unknown>;

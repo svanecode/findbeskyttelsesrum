@@ -8,6 +8,7 @@ import {
   getAppV2PublicCountryMarkersForRevision,
   getAppV2PublicDataRevision,
 } from "@/lib/supabase/app-v2-queries";
+import { getAppV2CountryMarkerRevisionsInMemory } from "@/lib/supabase/queries/country-map";
 import type { CountryMapFeaturesResponse, CountryMapViewport } from "@/types/country-map";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,37 @@ function sharedCacheHeaders(revision: string) {
   return {
     "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=60",
     "X-Public-Data-Revision": revision,
+  };
+}
+
+// Answered from memory while the revision could not be confirmed (database
+// down). Shared briefly, so the CDN absorbs the outage without keeping an
+// unconfirmed answer for long once the database is back.
+function unconfirmedRevisionHeaders(revision: string) {
+  return {
+    "Cache-Control": "public, max-age=30, s-maxage=60",
+    "X-Public-Data-Revision": revision,
+  };
+}
+
+function featuresPayload(
+  revision: string,
+  result: ReturnType<typeof buildCountryMapFeatures>,
+  viewport: CountryMapViewport,
+): CountryMapFeaturesResponse {
+  return {
+    contract: "country-map-features-v2",
+    datasetRevision: revision,
+    features: result.features,
+    generatedAt: new Date().toISOString(),
+    mode: result.mode,
+    availableCount: result.availableCount,
+    featureCount: result.featureCount,
+    markerCount: result.markerCount,
+    clusterCount: result.clusterCount,
+    clusteredRegistrationCount: result.clusteredRegistrationCount,
+    truncated: result.truncated,
+    viewport,
   };
 }
 
@@ -127,7 +159,25 @@ export async function GET(request: NextRequest) {
       return rateLimitedResponse(sharedLimit.retryAfterSeconds);
     }
 
-    const currentRevision = await getAppV2PublicDataRevision();
+    let currentRevision: { cacheKey: string };
+    try {
+      currentRevision = await getAppV2PublicDataRevision();
+    } catch (error) {
+      // With the database down the instance may still hold the whole list.
+      // Only the revision the visitor asked for is answered from it: whether
+      // another revision is current cannot be known, so nothing is said about it.
+      if (!getAppV2CountryMarkerRevisionsInMemory().includes(parsed.requestedRevision)) throw error;
+      console.error("[country-shelters] Revision lookup failed, answering from memory:",
+        error instanceof Error ? error.name : "unknown");
+      const held = buildCountryMapFeatures(
+        await getAppV2PublicCountryMarkersForRevision(parsed.requestedRevision),
+        parsed.viewport,
+      );
+      return NextResponse.json(
+        featuresPayload(parsed.requestedRevision, held, parsed.viewport),
+        { headers: unconfirmedRevisionHeaders(parsed.requestedRevision) },
+      );
+    }
     if (parsed.requestedRevision !== currentRevision.cacheKey) {
       return NextResponse.json(
         {
@@ -146,20 +196,7 @@ export async function GET(request: NextRequest) {
       await getAppV2PublicCountryMarkersForRevision(currentRevision.cacheKey),
       viewport,
     );
-    const payload: CountryMapFeaturesResponse = {
-      contract: "country-map-features-v2",
-      datasetRevision: currentRevision.cacheKey,
-      features: result.features,
-      generatedAt: new Date().toISOString(),
-      mode: result.mode,
-      availableCount: result.availableCount,
-      featureCount: result.featureCount,
-      markerCount: result.markerCount,
-      clusterCount: result.clusterCount,
-      clusteredRegistrationCount: result.clusteredRegistrationCount,
-      truncated: result.truncated,
-      viewport,
-    };
+    const payload = featuresPayload(currentRevision.cacheKey, result, viewport);
 
     return NextResponse.json(payload, {
       headers: sharedCacheHeaders(currentRevision.cacheKey),

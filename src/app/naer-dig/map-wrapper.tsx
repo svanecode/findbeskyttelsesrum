@@ -73,21 +73,26 @@ function SearchUnavailable({ invalid = false }: { invalid?: boolean }) {
 
 function readInitialSearch(): SearchState {
   const url = new URL(window.location.href)
+  // The page for a removed registration links here with the position in the
+  // fragment, which never reaches the server. Old links carry it in the query.
+  const fragmentParams = new URLSearchParams(url.hash.slice(1))
+  const hasFragmentPosition = fragmentParams.has('lat') || fragmentParams.has('lng')
   const hasLegacyPosition = url.searchParams.has('lat') || url.searchParams.has('lng')
+  const positionParams = hasFragmentPosition ? fragmentParams : url.searchParams
 
-  if (url.search) {
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.hash}`)
+  if (url.search || hasFragmentPosition) {
+    window.history.replaceState(window.history.state, '', `${url.pathname}${hasFragmentPosition ? '' : url.hash}`)
   }
 
-  if (hasLegacyPosition) {
+  if (hasFragmentPosition || hasLegacyPosition) {
     const parsed = parseNearbySearchParams({
-      lat: url.searchParams.get('lat') ?? undefined,
-      lng: url.searchParams.get('lng') ?? undefined,
+      lat: positionParams.get('lat') ?? undefined,
+      lng: positionParams.get('lng') ?? undefined,
     })
 
     if (parsed.kind !== 'ok') return { kind: 'invalid' }
 
-    const label = url.searchParams.get('q')?.trim().slice(0, 120)
+    const label = positionParams.get('q')?.trim().slice(0, 120)
     const context: NearbySearchContext = {
       version: 1,
       latitude: Number(parsed.lat),

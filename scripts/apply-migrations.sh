@@ -38,8 +38,9 @@ echo ""
 echo "Options:"
 echo "  1. Link Supabase project: supabase link --project-ref <your-project-ref>"
 echo "  2. Set DATABASE_URL environment variable"
-echo "  3. Run SQL files manually in Supabase Dashboard SQL Editor"
 echo ""
-echo "Migration files are ready in supabase/migrations/."
+echo "Do not run the SQL files one by one in the Supabase Dashboard SQL Editor:"
+echo "that leaves no migration history. Preview with: supabase db push --dry-run"
+echo "See \"Databaseændringer\" in README.md."
 
 exit 1

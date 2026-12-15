@@ -21,7 +21,7 @@ jobs:
   # Its own job that nothing needs: a new advisory or a registry outage must
   # not turn every pull request red, but it must still be noticed.
   dependency-audit:
-    name: Sårbarheder i produktionsafhængigheder
+    name: Sårbarheder i afhængigheder
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,6 +39,14 @@ jobs:
 
       - name: Kontrollér kendte sårbarheder i produktionsafhængigheder
         run: npm audit --omit=dev --audit-level=high
+
+      # Weekly and manual runs only, so pull requests and pushes are judged as
+      # before. Build and test tooling never reaches a visitor, so only a
+      # critical advisory there raises the alert. `always()` lets this step
+      # report even when the step above has already failed.
+      - name: Kontrollér kritiske sårbarheder i alle afhængigheder, også udviklingsværktøjer
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: npm audit --audit-level=critical
 
   audit-alert:
     name: Driftsalarm for sårbarheder
@@ -61,7 +69,7 @@ jobs:
         if: contains(fromJSON('["failure","cancelled"]'), needs.dependency-audit.result)
         run: |
           bash scripts/monitor/raise-alert.sh dependency-audit-alert "Sårbarhedskontrollen kræver opmærksomhed" \
-            "Den ugentlige kontrol af produktionsafhængigheder (npm audit) fejlede. Se kørslen for advisory eller registry-fejl."
+            "Den ugentlige npm audit fejlede. Den kontrollerer høj og kritisk alvorlighed i produktionsafhængigheder og kritisk alvorlighed i udviklingsværktøjer. Se kørslen for advisory eller registry-fejl."
       - name: Luk driftsalarm efter succes
         if: needs.dependency-audit.result == 'success'
         run: bash scripts/monitor/close-alert.sh dependency-audit-alert "Den næste ugentlige sårbarhedskontrol gik igennem."

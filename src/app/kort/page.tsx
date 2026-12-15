@@ -53,7 +53,7 @@ export default async function CountryMapPage() {
             </div>
           </dl>
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-gray-400">
-            Kortet kan ikke bruges med tastatur. Brug{" "}
+            Kortet kan flyttes med tastaturet, men adresserne kan kun åbnes fra{" "}
             <Link href="/" className={ui.textLink}>søgningen</Link> eller{" "}
             <Link href="/kommune" className={ui.textLink}>kommuneoversigten</Link>.
           </p>
