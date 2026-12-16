@@ -248,3 +248,14 @@ Migrationerne `20261214120000` til `20261214120400` er kørt i produktionen den 
 Ikke afprøvet i produktionen: den nye kvalitetsport og 410-triggerne under en rigtig import. Første import efter migrationerne viser det. Afvises den med "Quality gates rejected publication" og en begrundelse om det offentlige antal, er det porten fra `20261214120000`, og `approve_public_set_drop_v1` er vejen forbi efter en vurdering.
 
 Ejeropgaverne 1 og 3 til 7 står uændret, dog har Dependabot selv lukket #86, #87, #89 og #95 og erstattet #104 med #108.
+
+### Første importer efter migrationerne (2026-12-16)
+
+Der kørte ingen import 15. december: kørslen til kl. 04:00 UTC var ikke startet, da fletningen flyttede tidspunktet til 03:23 UTC. Importen blev derfor startet i hånden 16. december 2026. Første forsøg (kørsel 49763937695, kl. 09:27 UTC) stoppede i godkendelsestrinnet, fordi bekræftelsen `SKRIV_PRODUKTION` manglede, og skrev intet. Andet forsøg og dagens planlagte kørsel lykkedes begge.
+
+| Kørsel | Tid (UTC) | Offentlige efter | Offentlige før | Minimum (97 %) | Forsvundne | Højst (2 %) | Resultat |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 49816101709, manuel | 14:10 til 16:17 | 10.084 | 10.085 | 9.783 | 1 | 201 | Publiceret kl. 16:15:57 |
+| 49822108261, planlagt | 16:17 til 18:01 | 10.084 | 10.084 | | 0 | | Publiceret kl. 17:59:37 |
+
+Kvalitetsporten fra `20261214120000` og 410-triggerne fra `20261214120100` er dermed set virke under rigtige importer. 410-tabellen gik fra 120 til 123 hashes og var efter begge publiceringer lig den genberegnede liste. Ruten `/api/app-v2/retired-paths` viste stadig 120 seks minutter efter den første publicering og 123 kl. 18:54 UTC. Forsinkelsen følger af, at appen højst genlæser dataversionen hver 3.600 sekunder, så nye 410-stier kan svare 404 i op til en time efter en publicering.
