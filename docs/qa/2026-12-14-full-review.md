@@ -225,3 +225,26 @@ Kendte følger af rettelserne:
 5. Ny: slå branch-beskyttelse til på `main` med de tre kvalitetsjob som krav.
 6. Ny: mål API-kald og statement timeouts igen et døgn efter deploy. Målet er højst 29.600 kald og 0 timeouts.
 7. Ny: tilmeld Adressevælgers notifikationsservice før skiftet til personlige tokens.
+
+## Opfølgning (2026-12-16)
+
+PR #106 blev squash-flettet til `main` den 15. december 2026 som `dfb211f` og er i produktion (`/api/health` viser `gitSha` `dfb211f`, bygget 15. december 2026 kl. 21:41 UTC). CI på PR'en var grøn, også pgTAP på Postgres 17 og browsertestene.
+
+Migrationerne `20261214120000` til `20261214120400` er kørt i produktionen den 16. december 2026 mellem kl. 07:11 og 07:27 UTC, i rækkefølge og uden en import i gang. Hver migration blev kørt i sin egen transaktion, som først sammenlignede teksten med repo-filens MD5 og derefter skrev rækken i `supabase_migrations.schema_migrations` med repoets versionsnummer. Ejeropgave 2 ovenfor er dermed løst.
+
+| Kontrol | Før (kl. 07:11 UTC) | Efter (kl. 07:27 UTC) |
+| --- | --- | --- |
+| Rækker i migrationsloggen | 69, seneste `20261110120300` | 74, seneste `20261214120400`, samme 74 versioner som `supabase/migrations/` |
+| MD5 af de fem gemte migrationstekster | | Lig repo-filerne uden afsluttende linjeskift |
+| Offentlige registreringer (`shelter_public_v2`) | 10.085 | 10.085 |
+| 410-listen (`retired_shelter_path_hashes_v1`) | 120 hashes | 120 hashes, samme MD5 af den sorterede liste, og lig den genberegnede liste |
+| Postnumre med position | 1.089 | 1.089 |
+| `anon` og `authenticated` kan kalde `get_country_map_features_public_v1` | Ja | Nej |
+| `anon` kan læse tabellen `retired_shelter_path_hashes` eller kalde `approve_public_set_drop_v1` | | Nej |
+| Triggere, der holder 410-tabellen ajour | 0 | 7 |
+| `/api/health` | ok | ok, 10.085 poster |
+| `/api/app-v2/retired-paths` | 200, 120 hashes | 200, 120 hashes |
+
+Ikke afprøvet i produktionen: den nye kvalitetsport og 410-triggerne under en rigtig import. Første import efter migrationerne viser det. Afvises den med "Quality gates rejected publication" og en begrundelse om det offentlige antal, er det porten fra `20261214120000`, og `approve_public_set_drop_v1` er vejen forbi efter en vurdering.
+
+Ejeropgaverne 1 og 3 til 7 står uændret, dog har Dependabot selv lukket #86, #87, #89 og #95 og erstattet #104 med #108.
