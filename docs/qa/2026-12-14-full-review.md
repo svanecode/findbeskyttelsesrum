@@ -259,3 +259,19 @@ Der kørte ingen import 15. december: kørslen til kl. 04:00 UTC var ikke starte
 | 49822108261, planlagt | 16:17 til 18:01 | 10.084 | 10.084 | | 0 | | Publiceret kl. 17:59:37 |
 
 Kvalitetsporten fra `20261214120000` og 410-triggerne fra `20261214120100` er dermed set virke under rigtige importer. 410-tabellen gik fra 120 til 123 hashes og var efter begge publiceringer lig den genberegnede liste. Ruten `/api/app-v2/retired-paths` viste stadig 120 seks minutter efter den første publicering og 123 kl. 18:54 UTC. Forsinkelsen følger af, at appen højst genlæser dataversionen hver 3.600 sekunder, så nye 410-stier kan svare 404 i op til en time efter en publicering.
+
+### Måling et døgn efter migrationerne (2026-12-17)
+
+Vindue: 16. december 2026 kl. 07:30 UTC til 17. december 2026 kl. 07:30 UTC. Kilde: Supabase-logs (`edge_logs` og `postgres_logs`), kun læsning. Sammenlignet med målingen 14. december 2026.
+
+| Mål | 14. december | 16. til 17. december | Mål | Opfyldt |
+| --- | --- | --- | --- | --- |
+| Statement timeouts pr. døgn | 22 | 1 (kl. 18:02:01 UTC, to minutter efter den anden publicering) | 0 | Nej, men 21 færre |
+| Kald til `retired_shelter_path_hashes_v1` pr. døgn | 790 | 6 | | |
+| API-kald pr. døgn | 30.351 | 50.710 | højst 29.600 | Nej |
+
+Døgnet er ikke normalt: der blev publiceret to gange (kl. 16:15 og 17:59 UTC), og hver publicering skifter dataversion og tømmer de versionsnøglede cacher. Timerne kl. 17:00 til 21:59 UTC gav 25.296 af de 50.710 kald. De øvrige 19 timer gav 25.414 kald, 1.338 i timen, hvilket svarer til cirka 32.100 pr. døgn (25.414 / 19 × 24) og stadig er over målet.
+
+Det største enkeltkald er opslaget af én registrering efter sti i `shelter_public_v2` (detaljesiden): 28.368 kald, 56 % af døgnet. Før deploy var det også størst: 8.142 kald på 13,5 timer den 15. december kl. 08:00 til 21:30 UTC, cirka 14.500 pr. døgn. `get_public_data_revision_v1` blev kaldt 5.233 gange, selv om versionen kun genlæses hver 3.600 sekunder pr. cachepost. Importen selv stod for 467 skrivekald til `import_shelter_candidates`.
+
+Vurdering: 410-rettelsen virker (timeouts 22 til 1, kald 790 til 6). Målet for API-kald er ikke nået, og årsagen ligger ikke i 410-listen, men i detaljesidernes opslag, som læses igen efter hver publicering. Hvilken del der skyldes crawlere, og hvilken del de to publiceringer, kan først ses af et døgn med én import. Den ene timeout er ikke identificeret, fordi loggen ikke har sætningen.
