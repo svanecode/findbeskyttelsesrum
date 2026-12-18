@@ -113,14 +113,30 @@ async function loadCountingRoute(inMemory: string[], readRevision: () => Promise
 
 const tileUrl = "https://findbeskyttelsesrum.dk/api/app-v2/nearby/tiles/222_31";
 
-test("ten tiles asked for at once share one revision lookup while the list is in memory", async () => {
+test("ten tiles asked for at once share one revision lookup once the list in memory is confirmed", async () => {
   const { route, counters } = await loadCountingRoute(["publication-a:1"], async () => ({ cacheKey: "publication-a:1" }));
+  // The first tile confirms the list against the live revision: two lookups.
+  assert.equal((await get(route, tileUrl, "222_31")).status, 200);
+  assert.equal(counters.revisionReads, 2);
   const responses = await Promise.all(Array.from({ length: 10 }, () => get(route, tileUrl, "222_31")));
   assert.deepEqual(responses.map((response) => response.status), Array(10).fill(200));
-  assert.equal(counters.revisionReads, 1);
-  // A tile asked for a moment later reuses the same answer.
-  assert.equal((await get(route, tileUrl, "222_31")).status, 200);
-  assert.equal(counters.revisionReads, 1);
+  assert.equal(counters.revisionReads, 2);
+});
+
+test("a list that loaded while the revision changed is never trusted afterwards", async () => {
+  const inMemory: string[] = [];
+  const answers = ["publication-a:1", "publication-b:2"];
+  let reads = 0;
+  const { route } = await loadCountingRoute(inMemory, async () => ({ cacheKey: answers[Math.min(reads++, answers.length - 1)] }));
+  // The publication lands while the first tile loads the list.
+  assert.equal((await get(route, tileUrl, "222_31")).status, 503);
+  // The store now holds that list under the old revision.
+  inMemory.push("publication-a:1");
+  const next = await get(route, tileUrl, "222_31");
+  assert.equal(next.status, 200);
+  assert.equal((await next.json()).revision, "publication-b:2");
+  // A tile pinned to the old revision is refused, not served from the held list.
+  assert.equal((await get(route, `${tileUrl}/1`, "222_31", ["1"])).status, 409);
 });
 
 test("the revision is read again after the tile when the list was not in memory", async () => {
@@ -142,5 +158,6 @@ test("a failed revision lookup is not kept for the next tile", async (t) => {
   fail = false;
   const after = await get(route, tileUrl, "222_31");
   assert.match(after.headers.get("Cache-Control") ?? "", /s-maxage=300/);
-  assert.equal(counters.revisionReads, 2);
+  // One failed lookup, then a new one before the tile and one to confirm the list.
+  assert.equal(counters.revisionReads, 3);
 });

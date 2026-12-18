@@ -305,6 +305,6 @@ Kilden til de 5.807 daglige kald til `get_public_data_revision_v1` er fliseruten
 Rettet på branchen `claude/wonderful-bell-8s7g6s`, ikke flettet og ikke deployet:
 
 - Fliser, der hentes samtidig på samme serverinstans, deler ét versionsopslag, og svaret genbruges i 5 sekunder. Et fejlet opslag gemmes ikke.
-- Kontrollen efter flisen udføres kun, når instansen først måtte læse registreringslisten i databasen. Har instansen listen i hukommelsen, afhænger flisen alene af versionen, og der er intet at kontrollere.
+- Kontrollen efter flisen springes kun over, når instansen har listen i hukommelsen, og den liste allerede har bestået kontrollen mod den aktuelle version én gang. En liste, der blev læst, mens versionen skiftede, bliver dermed aldrig brugt uden kontrol (fundet af den automatiske gennemgang af #110). Når kontrollen opdager et skifte, glemmes det delte opslag også.
 
-Ti samtidige fliser koster dermed ét opslag i stedet for tyve. Tre nye test i `tests/nearby-tile-route.test.ts`. `npm run lint` og `npm run typecheck` rene, `npm test` 278 af 278. Effekten i produktionen er ikke målt. Forventningen, som er et skøn, er et fald på nogle tusinde kald i døgnet, hvilket bringer det samlede tal ned omkring målet på 29.600.
+Ti samtidige fliser koster dermed ét opslag i stedet for tyve, efter at instansens første flise har bekræftet listen. Fire nye test i `tests/nearby-tile-route.test.ts`. `npm run lint` og `npm run typecheck` rene, `npm test` 279 af 279. Effekten i produktionen er ikke målt. Forventningen, som er et skøn, er et fald på nogle tusinde kald i døgnet, hvilket bringer det samlede tal ned omkring målet på 29.600.

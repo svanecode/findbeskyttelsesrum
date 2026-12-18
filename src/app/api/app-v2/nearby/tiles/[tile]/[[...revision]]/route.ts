@@ -44,6 +44,21 @@ function readSharedRevision() {
   return entry.read;
 }
 
+// Revisions whose list in memory has been checked against the live revision
+// after it was loaded. A list that finished loading is not enough: if a
+// publication landed during the load, the list is held under the old revision
+// but may mix two datasets, and only the check afterwards shows that.
+const confirmedRevisions = new Set<string>();
+const confirmedRevisionsKept = 2;
+
+function confirmRevision(revision: string) {
+  confirmedRevisions.delete(revision);
+  confirmedRevisions.add(revision);
+  while (confirmedRevisions.size > confirmedRevisionsKept) {
+    confirmedRevisions.delete(confirmedRevisions.values().next().value as string);
+  }
+}
+
 function tilePayload(
   tile: string,
   revision: string,
@@ -98,12 +113,12 @@ export async function GET(
   }
 
   try {
-    // The tile is cut from the revision's list of registrations. While this
-    // instance holds that list, the tile is a pure function of the revision.
-    // When the list has to be read from the database first, an import or
-    // moderation change could land in between and the rows could mix two
-    // datasets, so the revision is then read again afterwards and a changed
-    // revision is never cached.
+    // The tile is cut from the revision's list of registrations. When the
+    // list has to be read from the database first, an import or moderation
+    // change could land in between and the rows could mix two datasets, so the
+    // revision is read again afterwards and a changed revision is never
+    // cached. Once that check has passed for a list this instance still holds,
+    // the tile is a pure function of the revision and the check is skipped.
     let revisionBefore: { cacheKey: string };
     try {
       revisionBefore = await readSharedRevision();
@@ -132,12 +147,16 @@ export async function GET(
     // minutes, but refilling it does not read the database again. The tile is
     // cut from the revision's cached list of public registrations.
     const listWasInMemory = getAppV2CountryMarkerRevisionsInMemory().includes(revisionBefore.cacheKey);
+    if (!listWasInMemory) confirmedRevisions.delete(revisionBefore.cacheKey);
     const tileRows = await getAppV2PublicNearbyTile(revisionBefore.cacheKey, parsed.bounds);
-    if (!listWasInMemory) {
+    if (!confirmedRevisions.has(revisionBefore.cacheKey)) {
       const revisionAfter = await getAppV2PublicDataRevision();
       if (revisionAfter.cacheKey !== revisionBefore.cacheKey) {
+        // The next tile must not reuse the revision that just turned out to be old.
+        sharedRevision = null;
         return noStore({ error: "Datasættet blev opdateret. Prøv igen." }, 503);
       }
+      confirmRevision(revisionBefore.cacheKey);
     }
     return NextResponse.json(tilePayload(tile, revisionBefore.cacheKey, tileRows), {
       headers: { "Cache-Control": pinnedRevision === null ? sharedCacheControl : pinnedCacheControl },
