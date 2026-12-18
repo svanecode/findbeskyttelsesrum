@@ -275,3 +275,25 @@ Døgnet er ikke normalt: der blev publiceret to gange (kl. 16:15 og 17:59 UTC), 
 Det største enkeltkald er opslaget af én registrering efter sti i `shelter_public_v2` (detaljesiden): 28.368 kald, 56 % af døgnet. Før deploy var det også størst: 8.142 kald på 13,5 timer den 15. december kl. 08:00 til 21:30 UTC, cirka 14.500 pr. døgn. `get_public_data_revision_v1` blev kaldt 5.233 gange, selv om versionen kun genlæses hver 3.600 sekunder pr. cachepost. Importen selv stod for 467 skrivekald til `import_shelter_candidates`.
 
 Vurdering: 410-rettelsen virker (timeouts 22 til 1, kald 790 til 6). Målet for API-kald er ikke nået, og årsagen ligger ikke i 410-listen, men i detaljesidernes opslag, som læses igen efter hver publicering. Hvilken del der skyldes crawlere, og hvilken del de to publiceringer, kan først ses af et døgn med én import. Den ene timeout er ikke identificeret, fordi loggen ikke har sætningen.
+
+### Kontrolmåling, et døgn med én import (2026-12-18)
+
+Vindue: 17. december 2026 kl. 07:30 UTC til 18. december 2026 kl. 07:30 UTC. Kilde: Supabase-logs, kun læsning. Én publicering i vinduet, kl. 13:03 UTC (import kl. 10:11 til 13:03 UTC, 10.085 offentlige, 0 forsvundne, porten bestået).
+
+| Mål | 14. december | 16. til 17. december (to publiceringer) | 17. til 18. december (én publicering) | Mål |
+| --- | --- | --- | --- | --- |
+| API-kald pr. døgn | 30.351 | 50.710 | 35.063 | højst 29.600 |
+| Statement timeouts pr. døgn | 22 | 1 | 2 | 0 |
+| Kald til `retired_shelter_path_hashes_v1` | 790 | 6 | 3 | |
+| Detaljesidens opslag efter sti | ikke opgjort | 28.368 | 14.988 (43 %) | |
+| `get_public_data_revision_v1` | ikke opgjort | 5.233 | 5.807 (17 %) | |
+
+Målet for API-kald er ikke nået: 35.063 er 18 % over 29.600 (35.063 / 29.600) og 16 % over målingen 14. december. Faldet på de 787 kald til 410-funktionen er dermed opslugt af andet.
+
+Detaljeopslagene ramte 9.851 forskellige stier ud af cirka 10.085 offentlige registreringer, altså næsten hver detaljeside mindst én gang i døgnet, i gennemsnit 1,5 gange (14.988 / 9.851). Det passer med, at noget gennemgår alle detaljesider dagligt, og at hver side læses i databasen igen, når dataversionen er skiftet. Hvem der gennemgår siderne, er ikke undersøgt (det kræver Vercels logs).
+
+Versionsopslaget lå på 170 til 700 kald i timen frem til kl. 22:59 UTC og på 46 til 92 derefter. Med en genlæsning hver 3.600 sekunder pr. cachepost burde tallet være langt lavere, så noget læser versionen uden om cachen. Årsagen er ikke undersøgt.
+
+De to timeouts faldt kl. 20:10:58 og 20:11:04 UTC, samtidig med to svar med status 500 fra `resolve_public_shelter_slug_alias_v1` (kl. 20:10:55 og 20:10:58). Det er en ny kilde, ikke 410-funktionen. Ét tilfælde på et døgn.
+
+Forslag, ikke besluttet: (1) find ud af, hvad der kalder `get_public_data_revision_v1` uden om cachen, da det er op mod 5.000 kald i døgnet og formentlig en lille rettelse, (2) lad detaljesidernes cache være, indtil det er klart, om gennemgangen er en søgemaskine, fordi en længere cache betyder, at en ændret registrering vises senere, (3) hold øje med `resolve_public_shelter_slug_alias_v1` i næste review.
