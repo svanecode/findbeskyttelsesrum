@@ -92,3 +92,55 @@ test("malformed revision segments are rejected", async () => {
     assert.equal(response.status, 400, revision.join("/"));
   }
 });
+
+async function loadCountingRoute(inMemory: string[], readRevision: () => Promise<{ cacheKey: string }>) {
+  const counters = { revisionReads: 0 };
+  const route = await loadServerModule<TileRoute>(new URL("../src/app/api/app-v2/nearby/tiles/[tile]/[[...revision]]/route.ts", import.meta.url), {
+    "next/server": nextServer,
+    "@/lib/rate-limit": { rateLimit: () => true },
+    "@/lib/nearby/tiles": await import("../src/lib/nearby/tiles"),
+    "@/lib/supabase/queries/country-map": { getAppV2CountryMarkerRevisionsInMemory: () => inMemory },
+    "@/lib/supabase/app-v2-queries": {
+      getAppV2PublicDataRevision: () => {
+        counters.revisionReads += 1;
+        return readRevision();
+      },
+      getAppV2PublicNearbyTile: async () => ({ markers: [], labels: {} }),
+    },
+  });
+  return { route, counters };
+}
+
+const tileUrl = "https://findbeskyttelsesrum.dk/api/app-v2/nearby/tiles/222_31";
+
+test("ten tiles asked for at once share one revision lookup while the list is in memory", async () => {
+  const { route, counters } = await loadCountingRoute(["publication-a:1"], async () => ({ cacheKey: "publication-a:1" }));
+  const responses = await Promise.all(Array.from({ length: 10 }, () => get(route, tileUrl, "222_31")));
+  assert.deepEqual(responses.map((response) => response.status), Array(10).fill(200));
+  assert.equal(counters.revisionReads, 1);
+  // A tile asked for a moment later reuses the same answer.
+  assert.equal((await get(route, tileUrl, "222_31")).status, 200);
+  assert.equal(counters.revisionReads, 1);
+});
+
+test("the revision is read again after the tile when the list was not in memory", async () => {
+  const { route, counters } = await loadCountingRoute([], async () => ({ cacheKey: "publication-a:1" }));
+  assert.equal((await get(route, tileUrl, "222_31")).status, 200);
+  assert.equal(counters.revisionReads, 2);
+});
+
+test("a failed revision lookup is not kept for the next tile", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  let fail = true;
+  const { route, counters } = await loadCountingRoute(["publication-a:1"], async () => {
+    if (fail) throw new Error("simulated database outage");
+    return { cacheKey: "publication-a:1" };
+  });
+  // Answered from memory, briefly shared, while the lookup fails.
+  const during = await get(route, tileUrl, "222_31");
+  assert.equal(during.headers.get("Cache-Control"), "public, max-age=30, s-maxage=60");
+  fail = false;
+  const after = await get(route, tileUrl, "222_31");
+  assert.match(after.headers.get("Cache-Control") ?? "", /s-maxage=300/);
+  assert.equal(counters.revisionReads, 2);
+});

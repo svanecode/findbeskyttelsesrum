@@ -297,3 +297,14 @@ Versionsopslaget lå på 170 til 700 kald i timen frem til kl. 22:59 UTC og på 
 De to timeouts faldt kl. 20:10:58 og 20:11:04 UTC, samtidig med to svar med status 500 fra `resolve_public_shelter_slug_alias_v1` (kl. 20:10:55 og 20:10:58). Det er en ny kilde, ikke 410-funktionen. Ét tilfælde på et døgn.
 
 Forslag, ikke besluttet: (1) find ud af, hvad der kalder `get_public_data_revision_v1` uden om cachen, da det er op mod 5.000 kald i døgnet og formentlig en lille rettelse, (2) lad detaljesidernes cache være, indtil det er klart, om gennemgangen er en søgemaskine, fordi en længere cache betyder, at en ændret registrering vises senere, (3) hold øje med `resolve_public_shelter_slug_alias_v1` i næste review.
+
+### Versionsopslaget fra kortfliserne (2026-12-18)
+
+Kilden til de 5.807 daglige kald til `get_public_data_revision_v1` er fliseruten `/api/app-v2/nearby/tiles/[tile]`. Loggen viser kaldene i stød på 18 til 20 inden for halvandet sekund (for eksempel 17. december 2026 kl. 13:12:11 og 13:16:18 UTC): en resultatside henter omkring ti fliser på én gang, og hver flise læste den aktuelle version to gange, før og efter. De øvrige direkte læsere (`/api/health`, `/api/country-shelters`, `/api/app-v2/postal-areas` og `/kort`) ligger bag CDN eller korte cacher og forklarer ikke stødene.
+
+Rettet på branchen `claude/wonderful-bell-8s7g6s`, ikke flettet og ikke deployet:
+
+- Fliser, der hentes samtidig på samme serverinstans, deler ét versionsopslag, og svaret genbruges i 5 sekunder. Et fejlet opslag gemmes ikke.
+- Kontrollen efter flisen udføres kun, når instansen først måtte læse registreringslisten i databasen. Har instansen listen i hukommelsen, afhænger flisen alene af versionen, og der er intet at kontrollere.
+
+Ti samtidige fliser koster dermed ét opslag i stedet for tyve. Tre nye test i `tests/nearby-tile-route.test.ts`. `npm run lint` og `npm run typecheck` rene, `npm test` 278 af 278. Effekten i produktionen er ikke målt. Forventningen, som er et skøn, er et fald på nogle tusinde kald i døgnet, hvilket bringer det samlede tal ned omkring målet på 29.600.
