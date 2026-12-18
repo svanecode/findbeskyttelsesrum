@@ -24,6 +24,41 @@ const pinnedCacheControl = "public, max-age=3600, s-maxage=3600";
 // (database down). Short, so a confirmed answer replaces it soon afterwards.
 const unconfirmedCacheControl = "public, max-age=30, s-maxage=60";
 
+// A results page asks for about ten tiles at once, and each used to read the
+// live revision twice (measured 17 December 2026: about 5,800 lookups a day,
+// 17 % of all database calls). Requests on the same instance now share one
+// lookup, and its answer is reused for a few seconds. A failed lookup is not
+// kept. The CDN keeps a tile for minutes, so these seconds change nothing a
+// visitor can see.
+const sharedRevisionMilliseconds = 5_000;
+let sharedRevision: { startedAt: number; read: ReturnType<typeof getAppV2PublicDataRevision> } | null = null;
+
+function readSharedRevision() {
+  const now = Date.now();
+  if (sharedRevision && now - sharedRevision.startedAt < sharedRevisionMilliseconds) return sharedRevision.read;
+  const entry = { startedAt: now, read: getAppV2PublicDataRevision() };
+  sharedRevision = entry;
+  entry.read.catch(() => {
+    if (sharedRevision === entry) sharedRevision = null;
+  });
+  return entry.read;
+}
+
+// Revisions whose list in memory has been checked against the live revision
+// after it was loaded. A list that finished loading is not enough: if a
+// publication landed during the load, the list is held under the old revision
+// but may mix two datasets, and only the check afterwards shows that.
+const confirmedRevisions = new Set<string>();
+const confirmedRevisionsKept = 2;
+
+function confirmRevision(revision: string) {
+  confirmedRevisions.delete(revision);
+  confirmedRevisions.add(revision);
+  while (confirmedRevisions.size > confirmedRevisionsKept) {
+    confirmedRevisions.delete(confirmedRevisions.values().next().value as string);
+  }
+}
+
 function tilePayload(
   tile: string,
   revision: string,
@@ -78,12 +113,15 @@ export async function GET(
   }
 
   try {
-    // The tile is built from several reads. If an import or moderation change
-    // lands in between, the rows could mix two datasets, so the revision is
-    // read before and after and a changed revision is never cached.
+    // The tile is cut from the revision's list of registrations. When the
+    // list has to be read from the database first, an import or moderation
+    // change could land in between and the rows could mix two datasets, so the
+    // revision is read again afterwards and a changed revision is never
+    // cached. Once that check has passed for a list this instance still holds,
+    // the tile is a pure function of the revision and the check is skipped.
     let revisionBefore: { cacheKey: string };
     try {
-      revisionBefore = await getAppV2PublicDataRevision();
+      revisionBefore = await readSharedRevision();
     } catch (error) {
       // With the database down the instance may still hold the whole list.
       // The tile is then cut from the newest revision in memory (a pinned
@@ -108,12 +146,19 @@ export async function GET(
     // The rows are shared per revision: the CDN copy expires every five
     // minutes, but refilling it does not read the database again. The tile is
     // cut from the revision's cached list of public registrations.
+    const listWasInMemory = getAppV2CountryMarkerRevisionsInMemory().includes(revisionBefore.cacheKey);
+    if (!listWasInMemory) confirmedRevisions.delete(revisionBefore.cacheKey);
     const tileRows = await getAppV2PublicNearbyTile(revisionBefore.cacheKey, parsed.bounds);
-    const revision = await getAppV2PublicDataRevision();
-    if (revision.cacheKey !== revisionBefore.cacheKey) {
-      return noStore({ error: "Datasættet blev opdateret. Prøv igen." }, 503);
+    if (!confirmedRevisions.has(revisionBefore.cacheKey)) {
+      const revisionAfter = await getAppV2PublicDataRevision();
+      if (revisionAfter.cacheKey !== revisionBefore.cacheKey) {
+        // The next tile must not reuse the revision that just turned out to be old.
+        sharedRevision = null;
+        return noStore({ error: "Datasættet blev opdateret. Prøv igen." }, 503);
+      }
+      confirmRevision(revisionBefore.cacheKey);
     }
-    return NextResponse.json(tilePayload(tile, revision.cacheKey, tileRows), {
+    return NextResponse.json(tilePayload(tile, revisionBefore.cacheKey, tileRows), {
       headers: { "Cache-Control": pinnedRevision === null ? sharedCacheControl : pinnedCacheControl },
     });
   } catch (error) {

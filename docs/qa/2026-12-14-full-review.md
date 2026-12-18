@@ -225,3 +225,86 @@ Kendte følger af rettelserne:
 5. Ny: slå branch-beskyttelse til på `main` med de tre kvalitetsjob som krav.
 6. Ny: mål API-kald og statement timeouts igen et døgn efter deploy. Målet er højst 29.600 kald og 0 timeouts.
 7. Ny: tilmeld Adressevælgers notifikationsservice før skiftet til personlige tokens.
+
+## Opfølgning (2026-12-16)
+
+PR #106 blev squash-flettet til `main` den 15. december 2026 som `dfb211f` og er i produktion (`/api/health` viser `gitSha` `dfb211f`, bygget 15. december 2026 kl. 21:41 UTC). CI på PR'en var grøn, også pgTAP på Postgres 17 og browsertestene.
+
+Migrationerne `20261214120000` til `20261214120400` er kørt i produktionen den 16. december 2026 mellem kl. 07:11 og 07:27 UTC, i rækkefølge og uden en import i gang. Hver migration blev kørt i sin egen transaktion, som først sammenlignede teksten med repo-filens MD5 og derefter skrev rækken i `supabase_migrations.schema_migrations` med repoets versionsnummer. Ejeropgave 2 ovenfor er dermed løst.
+
+| Kontrol | Før (kl. 07:11 UTC) | Efter (kl. 07:27 UTC) |
+| --- | --- | --- |
+| Rækker i migrationsloggen | 69, seneste `20261110120300` | 74, seneste `20261214120400`, samme 74 versioner som `supabase/migrations/` |
+| MD5 af de fem gemte migrationstekster | | Lig repo-filerne uden afsluttende linjeskift |
+| Offentlige registreringer (`shelter_public_v2`) | 10.085 | 10.085 |
+| 410-listen (`retired_shelter_path_hashes_v1`) | 120 hashes | 120 hashes, samme MD5 af den sorterede liste, og lig den genberegnede liste |
+| Postnumre med position | 1.089 | 1.089 |
+| `anon` og `authenticated` kan kalde `get_country_map_features_public_v1` | Ja | Nej |
+| `anon` kan læse tabellen `retired_shelter_path_hashes` eller kalde `approve_public_set_drop_v1` | | Nej |
+| Triggere, der holder 410-tabellen ajour | 0 | 7 |
+| `/api/health` | ok | ok, 10.085 poster |
+| `/api/app-v2/retired-paths` | 200, 120 hashes | 200, 120 hashes |
+
+Ikke afprøvet i produktionen: den nye kvalitetsport og 410-triggerne under en rigtig import. Første import efter migrationerne viser det. Afvises den med "Quality gates rejected publication" og en begrundelse om det offentlige antal, er det porten fra `20261214120000`, og `approve_public_set_drop_v1` er vejen forbi efter en vurdering.
+
+Ejeropgaverne 1 og 3 til 7 står uændret, dog har Dependabot selv lukket #86, #87, #89 og #95 og erstattet #104 med #108.
+
+### Første importer efter migrationerne (2026-12-16)
+
+Der kørte ingen import 15. december: kørslen til kl. 04:00 UTC var ikke startet, da fletningen flyttede tidspunktet til 03:23 UTC. Importen blev derfor startet i hånden 16. december 2026. Første forsøg (kørsel 49763937695, kl. 09:27 UTC) stoppede i godkendelsestrinnet, fordi bekræftelsen `SKRIV_PRODUKTION` manglede, og skrev intet. Andet forsøg og dagens planlagte kørsel lykkedes begge.
+
+| Kørsel | Tid (UTC) | Offentlige efter | Offentlige før | Minimum (97 %) | Forsvundne | Højst (2 %) | Resultat |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 49816101709, manuel | 14:10 til 16:17 | 10.084 | 10.085 | 9.783 | 1 | 201 | Publiceret kl. 16:15:57 |
+| 49822108261, planlagt | 16:17 til 18:01 | 10.084 | 10.084 | | 0 | | Publiceret kl. 17:59:37 |
+
+Kvalitetsporten fra `20261214120000` og 410-triggerne fra `20261214120100` er dermed set virke under rigtige importer. 410-tabellen gik fra 120 til 123 hashes og var efter begge publiceringer lig den genberegnede liste. Ruten `/api/app-v2/retired-paths` viste stadig 120 seks minutter efter den første publicering og 123 kl. 18:54 UTC. Forsinkelsen følger af, at appen højst genlæser dataversionen hver 3.600 sekunder, så nye 410-stier kan svare 404 i op til en time efter en publicering.
+
+### Måling et døgn efter migrationerne (2026-12-17)
+
+Vindue: 16. december 2026 kl. 07:30 UTC til 17. december 2026 kl. 07:30 UTC. Kilde: Supabase-logs (`edge_logs` og `postgres_logs`), kun læsning. Sammenlignet med målingen 14. december 2026.
+
+| Mål | 14. december | 16. til 17. december | Mål | Opfyldt |
+| --- | --- | --- | --- | --- |
+| Statement timeouts pr. døgn | 22 | 1 (kl. 18:02:01 UTC, to minutter efter den anden publicering) | 0 | Nej, men 21 færre |
+| Kald til `retired_shelter_path_hashes_v1` pr. døgn | 790 | 6 | | |
+| API-kald pr. døgn | 30.351 | 50.710 | højst 29.600 | Nej |
+
+Døgnet er ikke normalt: der blev publiceret to gange (kl. 16:15 og 17:59 UTC), og hver publicering skifter dataversion og tømmer de versionsnøglede cacher. Timerne kl. 17:00 til 21:59 UTC gav 25.296 af de 50.710 kald. De øvrige 19 timer gav 25.414 kald, 1.338 i timen, hvilket svarer til cirka 32.100 pr. døgn (25.414 / 19 × 24) og stadig er over målet.
+
+Det største enkeltkald er opslaget af én registrering efter sti i `shelter_public_v2` (detaljesiden): 28.368 kald, 56 % af døgnet. Før deploy var det også størst: 8.142 kald på 13,5 timer den 15. december kl. 08:00 til 21:30 UTC, cirka 14.500 pr. døgn. `get_public_data_revision_v1` blev kaldt 5.233 gange, selv om versionen kun genlæses hver 3.600 sekunder pr. cachepost. Importen selv stod for 467 skrivekald til `import_shelter_candidates`.
+
+Vurdering: 410-rettelsen virker (timeouts 22 til 1, kald 790 til 6). Målet for API-kald er ikke nået, og årsagen ligger ikke i 410-listen, men i detaljesidernes opslag, som læses igen efter hver publicering. Hvilken del der skyldes crawlere, og hvilken del de to publiceringer, kan først ses af et døgn med én import. Den ene timeout er ikke identificeret, fordi loggen ikke har sætningen.
+
+### Kontrolmåling, et døgn med én import (2026-12-18)
+
+Vindue: 17. december 2026 kl. 07:30 UTC til 18. december 2026 kl. 07:30 UTC. Kilde: Supabase-logs, kun læsning. Én publicering i vinduet, kl. 13:03 UTC (import kl. 10:11 til 13:03 UTC, 10.085 offentlige, 0 forsvundne, porten bestået).
+
+| Mål | 14. december | 16. til 17. december (to publiceringer) | 17. til 18. december (én publicering) | Mål |
+| --- | --- | --- | --- | --- |
+| API-kald pr. døgn | 30.351 | 50.710 | 35.063 | højst 29.600 |
+| Statement timeouts pr. døgn | 22 | 1 | 2 | 0 |
+| Kald til `retired_shelter_path_hashes_v1` | 790 | 6 | 3 | |
+| Detaljesidens opslag efter sti | ikke opgjort | 28.368 | 14.988 (43 %) | |
+| `get_public_data_revision_v1` | ikke opgjort | 5.233 | 5.807 (17 %) | |
+
+Målet for API-kald er ikke nået: 35.063 er 18 % over 29.600 (35.063 / 29.600) og 16 % over målingen 14. december. Faldet på de 787 kald til 410-funktionen er dermed opslugt af andet.
+
+Detaljeopslagene ramte 9.851 forskellige stier ud af cirka 10.085 offentlige registreringer, altså næsten hver detaljeside mindst én gang i døgnet, i gennemsnit 1,5 gange (14.988 / 9.851). Det passer med, at noget gennemgår alle detaljesider dagligt, og at hver side læses i databasen igen, når dataversionen er skiftet. Hvem der gennemgår siderne, er ikke undersøgt (det kræver Vercels logs).
+
+Versionsopslaget lå på 170 til 700 kald i timen frem til kl. 22:59 UTC og på 46 til 92 derefter. Med en genlæsning hver 3.600 sekunder pr. cachepost burde tallet være langt lavere, så noget læser versionen uden om cachen. Årsagen er ikke undersøgt.
+
+De to timeouts faldt kl. 20:10:58 og 20:11:04 UTC, samtidig med to svar med status 500 fra `resolve_public_shelter_slug_alias_v1` (kl. 20:10:55 og 20:10:58). Det er en ny kilde, ikke 410-funktionen. Ét tilfælde på et døgn.
+
+Forslag, ikke besluttet: (1) find ud af, hvad der kalder `get_public_data_revision_v1` uden om cachen, da det er op mod 5.000 kald i døgnet og formentlig en lille rettelse, (2) lad detaljesidernes cache være, indtil det er klart, om gennemgangen er en søgemaskine, fordi en længere cache betyder, at en ændret registrering vises senere, (3) hold øje med `resolve_public_shelter_slug_alias_v1` i næste review.
+
+### Versionsopslaget fra kortfliserne (2026-12-18)
+
+Kilden til de 5.807 daglige kald til `get_public_data_revision_v1` er fliseruten `/api/app-v2/nearby/tiles/[tile]`. Loggen viser kaldene i stød på 18 til 20 inden for halvandet sekund (for eksempel 17. december 2026 kl. 13:12:11 og 13:16:18 UTC): en resultatside henter omkring ti fliser på én gang, og hver flise læste den aktuelle version to gange, før og efter. De øvrige direkte læsere (`/api/health`, `/api/country-shelters`, `/api/app-v2/postal-areas` og `/kort`) ligger bag CDN eller korte cacher og forklarer ikke stødene.
+
+Rettet på branchen `claude/wonderful-bell-8s7g6s`, ikke flettet og ikke deployet:
+
+- Fliser, der hentes samtidig på samme serverinstans, deler ét versionsopslag, og svaret genbruges i 5 sekunder. Et fejlet opslag gemmes ikke.
+- Kontrollen efter flisen springes kun over, når instansen har listen i hukommelsen, og den liste allerede har bestået kontrollen mod den aktuelle version én gang. En liste, der blev læst, mens versionen skiftede, bliver dermed aldrig brugt uden kontrol (fundet af den automatiske gennemgang af #110). Når kontrollen opdager et skifte, glemmes det delte opslag også.
+
+Ti samtidige fliser koster dermed ét opslag i stedet for tyve, efter at instansens første flise har bekræftet listen. Fire nye test i `tests/nearby-tile-route.test.ts`. `npm run lint` og `npm run typecheck` rene, `npm test` 279 af 279. Effekten i produktionen er ikke målt. Forventningen, som er et skøn, er et fald på nogle tusinde kald i døgnet, hvilket bringer det samlede tal ned omkring målet på 29.600.
