@@ -308,3 +308,29 @@ Rettet på branchen `claude/wonderful-bell-8s7g6s`, ikke flettet og ikke deploye
 - Kontrollen efter flisen springes kun over, når instansen har listen i hukommelsen, og den liste allerede har bestået kontrollen mod den aktuelle version én gang. En liste, der blev læst, mens versionen skiftede, bliver dermed aldrig brugt uden kontrol (fundet af den automatiske gennemgang af #110). Når kontrollen opdager et skifte, glemmes det delte opslag også.
 
 Ti samtidige fliser koster dermed ét opslag i stedet for tyve, efter at instansens første flise har bekræftet listen. Fire nye test i `tests/nearby-tile-route.test.ts`. `npm run lint` og `npm run typecheck` rene, `npm test` 279 af 279. Effekten i produktionen er ikke målt. Forventningen, som er et skøn, er et fald på nogle tusinde kald i døgnet, hvilket bringer det samlede tal ned omkring målet på 29.600.
+
+### Måling et døgn efter #110 (2026-12-19)
+
+Vindue: 18. december 2026 kl. 18:30 UTC til 19. december 2026 kl. 18:30 UTC. Kilde: Supabase-logs og `app_v2.import_runs`, kun læsning. Én publicering i vinduet, 19. december kl. 10:38 UTC (import kl. 09:28 til 10:38 UTC, 10.085 offentlige, 0 forsvundne, porten bestået). #110 blev deployet 18. december kl. 18:08 UTC. To Dependabot-fletninger (#102 og #103) gav nye deploys 19. december omkring kl. 10:46 til 10:48 UTC, altså inde i vinduet og lige efter publiceringen.
+
+| Mål | 17. til 18. december (før #110) | 18. til 19. december (efter #110) | Ændring | Mål |
+| --- | --- | --- | --- | --- |
+| API-kald pr. døgn | 35.063 | 35.391 | +328 (+0,9 %) | højst 29.600 |
+| `get_public_data_revision_v1` | 5.807 | 2.571 | -3.236 (-56 %) | |
+| Detaljesidens opslag efter sti | 14.988 | 18.281 | +3.293 (+22 %) | |
+| API-kald uden detaljeopslag | 20.075 | 17.110 | -2.965 (-15 %) | |
+| Statement timeouts pr. døgn | 2 | 1 | -1 | 0 |
+| Status 500 fra `resolve_public_shelter_slug_alias_v1` | 2 | 0 | -2 | |
+| Kald til `retired_shelter_path_hashes_v1` | 3 | 5 | +2 | |
+
+Beregninger: ændring = efter minus før, procent = ændring / før. API-kald uden detaljeopslag = API-kald minus detaljeopslag (35.391 - 18.281 og 35.063 - 14.988).
+
+#110 virker efter hensigten: versionsopslagene er faldet med 3.236 i døgnet, lidt mere end halvdelen. De ligger på 22 til 275 i timen mod 46 til 700 før. Målet på 29.600 er alligevel ikke nået, fordi detaljesidens opslag steg med 3.293 i samme døgn og åd hele gevinsten. 35.391 er 20 % over målet (35.391 / 29.600).
+
+Detaljeopslagene udgør nu 52 % af alle API-kald (18.281 / 35.391) og ramte 11.344 forskellige adresser i API'et. Det tal er talt på hele forespørgslen og kan ikke sammenlignes direkte med de 9.851 stier fra forrige måling. Mønstret er det samme: noget gennemgår stort set alle detaljesider hvert døgn, jævnt fordelt med 280 til 1.350 opslag i timen. Hvem det er, er stadig ikke undersøgt (det kræver Vercels logs).
+
+Den ene timeout faldt 19. december kl. 16:47:50 UTC, tre sekunder efter et svar med status 500 fra `resolve_retired_shelter_v1` (kl. 16:47:47 UTC). Det er igen en ny funktion, hverken 410-funktionen eller `resolve_public_shelter_slug_alias_v1`. Det var døgnets eneste svar med status 500. Hvilken forespørgsel der udløb, fremgår ikke af loggen.
+
+Browsertestene på `main` for `3204adf` endte grønne 18. december kl. 18:21 UTC.
+
+Forslag, ikke besluttet: (1) find ud af, hvem der gennemgår detaljesiderne, i Vercels logs, før cachen ændres, fordi det nu er over halvdelen af alle kald og den eneste post, der kan bringe tallet under 29.600, (2) se på `resolve_retired_shelter_v1` og `resolve_public_shelter_slug_alias_v1` samlet i næste review, da begge har givet én timeout på hver sit døgn.
