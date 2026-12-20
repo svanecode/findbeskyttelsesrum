@@ -334,3 +334,30 @@ Den ene timeout faldt 19. december kl. 16:47:50 UTC, tre sekunder efter et svar 
 Browsertestene på `main` for `3204adf` endte grønne 18. december kl. 18:21 UTC.
 
 Forslag, ikke besluttet: (1) find ud af, hvem der gennemgår detaljesiderne, i Vercels logs, før cachen ændres, fordi det nu er over halvdelen af alle kald og den eneste post, der kan bringe tallet under 29.600, (2) se på `resolve_retired_shelter_v1` og `resolve_public_shelter_slug_alias_v1` samlet i næste review, da begge har givet én timeout på hver sit døgn.
+
+### Hvem henter detaljesiderne (2026-12-20)
+
+Undersøgt kun med læsning. Samme vindue som målingen ovenfor: 18. december 2026 kl. 18:30 UTC til 19. december 2026 kl. 18:30 UTC.
+
+Brugeragenten kan ikke læses på den nuværende Vercel-plan. Forespørgslen mod Vercels målinger blev afvist med "Observability Plus is required to run this query", og Vercels kørselslog var tom for den seneste time, fordi siden ikke skriver loglinjer. Supabase-loggen viser kun sidens egne serverkald, ikke den besøgende. Hvem der crawler, er derfor stadig ikke navngivet.
+
+Det, kilderne viser:
+
+| Tal | Værdi | Kilde |
+| --- | --- | --- |
+| Sidevisninger af detaljesider fra mennesker | 223 (90 besøgende) | Vercel Web Analytics |
+| Opslag efter sti i `shelter_public_v2` | 18.281 | Supabase-logs |
+| Heraf med nutidens faste sti (`registrering-…`) | 15.778 | Supabase-logs |
+| Heraf med gammel importsti (for eksempel `aarhus-skejbytoften-230-…`) | 2.503 over 2.465 forskellige stier | Supabase-logs |
+| `resolve_shelter_path_alias_v1` | 2.496 | Supabase-logs |
+| `resolve_public_shelter_slug_alias_v1` | 2.493 | Supabase-logs |
+
+Mennesker står for højst 1,2 % af opslagene (223 / 18.281). Resten er maskiner. Opslagene kommer jævnt hele døgnet, om natten omkring ét hvert sjette sekund, hvilket ligner en høflig crawler og ikke et angreb.
+
+Det nye fund er de gamle importstier. Omkring 2.500 forespørgsler i døgnet rammer adresser fra det tidligere stiformat, i alfabetisk rækkefølge efter kommune. Hver af dem koster tre API-kald, før siden kan svare med en permanent viderestilling: et opslag efter stien, som ikke finder noget, og to aliasopslag. Det er 7.492 kald (2.503 + 2.496 + 2.493), eller 21 % af døgnets 35.391. Uden dem ville døgnet have ligget på 27.899 kald (35.391 - 7.492), altså under målet på 29.600. De to timeouts 17. december faldt i netop denne kæde (`resolve_public_shelter_slug_alias_v1`).
+
+De gamle stier faldt fra 78 til 220 i timen før kl. 10 UTC den 19. december til 8 til 69 i timen derefter. Om det skyldes, at crawleren var færdig med sin runde, eller de to deploys kl. 10:46 til 10:48 UTC, kan ikke afgøres af ét døgn.
+
+Hypotese: en søgemaskine genbesøger de gamle adresser, den har i sit indeks, og følger viderestillingerne. I så fald aftager trafikken af sig selv over nogle uger, fordi viderestillingen er permanent.
+
+Forslag, ikke besluttet: (1) se i Google Search Console under Indstillinger, Crawlstatistik, om Googlebot står for omkring 10.000 til 18.000 forespørgsler i døgnet og mange svar med viderestilling. Det er gratis og afgør hypotesen. (2) Mål igen om en uge, før koden ændres. (3) Hvis de gamle stier ikke aftager, kan viderestillingen for en gammel sti gemmes længere end ét dataskifte, så den kun koster kald første gang.
