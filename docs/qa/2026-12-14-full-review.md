@@ -347,14 +347,14 @@ Det, kilderne viser:
 | --- | --- | --- |
 | Sidevisninger af detaljesider fra mennesker | 223 (90 besøgende) | Vercel Web Analytics |
 | Opslag efter sti i `shelter_public_v2` | 18.281 | Supabase-logs |
-| Heraf med nutidens faste sti (`registrering-…`) | 15.778 | Supabase-logs |
-| Heraf med gammel importsti (for eksempel `aarhus-skejbytoften-230-…`) | 2.503 over 2.465 forskellige stier | Supabase-logs |
+| Heraf med nutidens faste sti (`registrering-…`) | 15.770 | Supabase-logs |
+| Heraf med gammel importsti (for eksempel `aarhus-skejbytoften-230-…`) | 2.511 over 2.443 forskellige stier | Supabase-logs |
 | `resolve_shelter_path_alias_v1` | 2.496 | Supabase-logs |
 | `resolve_public_shelter_slug_alias_v1` | 2.493 | Supabase-logs |
 
 Mennesker står for højst 1,2 % af opslagene (223 / 18.281). Resten er maskiner. Opslagene kommer jævnt hele døgnet, om natten omkring ét hvert sjette sekund, hvilket ligner en høflig crawler og ikke et angreb.
 
-Det nye fund er de gamle importstier. Omkring 2.500 forespørgsler i døgnet rammer adresser fra det tidligere stiformat, i alfabetisk rækkefølge efter kommune. Hver af dem koster tre API-kald, før siden kan svare med en permanent viderestilling: et opslag efter stien, som ikke finder noget, og to aliasopslag. Det er 7.492 kald (2.503 + 2.496 + 2.493), eller 21 % af døgnets 35.391. Uden dem ville døgnet have ligget på 27.899 kald (35.391 - 7.492), altså under målet på 29.600. De to timeouts 17. december faldt i netop denne kæde (`resolve_public_shelter_slug_alias_v1`).
+Det nye fund er de gamle importstier. Omkring 2.500 forespørgsler i døgnet rammer adresser fra det tidligere stiformat, i alfabetisk rækkefølge efter kommune. Hver af dem koster tre API-kald, før siden kan svare med en permanent viderestilling: et opslag efter stien, som ikke finder noget, og to aliasopslag. Det er 7.500 kald (2.511 + 2.496 + 2.493), eller 21 % af døgnets 35.391. Uden dem ville døgnet have ligget på 27.891 kald (35.391 - 7.500), altså under målet på 29.600. De to timeouts 17. december faldt i netop denne kæde (`resolve_public_shelter_slug_alias_v1`).
 
 De gamle stier faldt fra 78 til 220 i timen før kl. 10 UTC den 19. december til 8 til 69 i timen derefter. Om det skyldes, at crawleren var færdig med sin runde, eller de to deploys kl. 10:46 til 10:48 UTC, kan ikke afgøres af ét døgn.
 
