@@ -361,3 +361,33 @@ De gamle stier faldt fra 78 til 220 i timen før kl. 10 UTC den 19. december til
 Hypotese: en søgemaskine genbesøger de gamle adresser, den har i sit indeks, og følger viderestillingerne. I så fald aftager trafikken af sig selv over nogle uger, fordi viderestillingen er permanent.
 
 Forslag, ikke besluttet: (1) se i Google Search Console under Indstillinger, Crawlstatistik, om Googlebot står for omkring 10.000 til 18.000 forespørgsler i døgnet og mange svar med viderestilling. Det er gratis og afgør hypotesen. (2) Mål igen om en uge, før koden ændres. (3) Hvis de gamle stier ikke aftager, kan viderestillingen for en gammel sti gemmes længere end ét dataskifte, så den kun koster kald første gang.
+
+### Måling efter en uge: de gamle stier er ikke aftaget (2026-12-27)
+
+Målt kun med læsning. Vindue: 26. december 2026 kl. 18:30 UTC til 27. december 2026 kl. 18:30 UTC. Én publicering i vinduet (27. december kl. 12:17 UTC) og ingen deploys, produktion kører `2c5ed71` fra 22. december. Vinduet ligger i juledagene, så trafikken fra mennesker er næppe typisk.
+
+| Tal | 18. til 19. december | 26. til 27. december | Ændring | Formel |
+| --- | --- | --- | --- | --- |
+| API-kald i alt | 35.391 | 46.393 | +31 % | (46.393 - 35.391) / 35.391 |
+| `get_public_data_revision_v1` | 2.571 | 2.678 | +4 % | (2.678 - 2.571) / 2.571 |
+| Opslag efter sti i `shelter_public_v2` | 18.281 | 22.015 | +20 % | (22.015 - 18.281) / 18.281 |
+| Heraf faste stier (`registrering-…`) | 15.770 | 16.677 | +6 % | (16.677 - 15.770) / 15.770 |
+| Heraf gamle importstier | 2.511 over 2.443 stier | 5.338 over 4.898 stier | +113 % | (5.338 - 2.511) / 2.511 |
+| `resolve_shelter_path_alias_v1` | 2.496 | 5.326 | +113 % | (5.326 - 2.496) / 2.496 |
+| `resolve_public_shelter_slug_alias_v1` | 2.493 | 5.323 | +114 % | (5.323 - 2.493) / 2.493 |
+| `public_plain_path_owner_ids_v1` | 2.209 | 2.323 | +5 % | (2.323 - 2.209) / 2.209 |
+| Statement timeouts | 1 | 1 | 0 | |
+| Svar med status 500 og derover | 1 | 1 | 0 | |
+| Sidevisninger af detaljesider med samtykke til statistik | 223 (90 besøgende) | 297 (143 besøgende) | +33 % | (297 - 223) / 223 |
+
+Kilder: Supabase-logs (`edge_logs`, `postgres_logs`), `app_v2.import_runs`, `app_v2.dataset_publications`, Vercels deployliste og Vercel Web Analytics. Vercel runder sidevisningerne til hele timer, så det tal dækker kl. 18:00 til 19:00 UTC, 25 timer. Sidevisningerne tæller kun besøgende med samtykke, er ikke en øvre grænse for mennesker, og fordelingen mellem mennesker og maskiner er ikke målt.
+
+Målet på højst 29.600 kald og 0 timeouts er ikke nået: 46.393 kald og 1 timeout.
+
+Hypotesen om, at de gamle stier aftager af sig selv, holder ikke for dette døgn. De er mere end fordoblet, og 5.332 af de 5.338 opslag har det gamle importformat med 12 hex-tegn til sidst. De ramte 4.898 forskellige stier mod 2.443 sidst, så crawleren gennemgår en længere liste, den gentager ikke de samme adresser. Kæden for gamle stier koster nu 15.987 kald (5.338 + 5.326 + 5.323), eller 34 % af døgnet (15.987 / 46.393). Uden den ville døgnet ligge på 30.406 kald (46.393 - 15.987), stadig 806 over målet.
+
+Timeouten kl. 16:43:03 UTC kom tre sekunder efter døgnets eneste svar med status 500, som var fra `resolve_public_shelter_slug_alias_v1` kl. 16:42:59 UTC. Det er samme kæde som de to timeouts 17. december. Timen kl. 15 UTC var døgnets travleste med 5.408 kald og 549 opslag af gamle stier.
+
+Forbehold: ét døgn i juledagene. Stigningen i faste stier og sidevisninger kan være helligdagstrafik. Stigningen i gamle stier kan ikke forklares med det, fordi mennesker ikke kender de gamle adresser. Hvem crawleren er, er stadig ikke navngivet.
+
+Forslag, ikke besluttet: gør kæden for gamle stier billigere i koden, så en sti i det gamle importformat koster ét kald i stedet for tre, og så viderestillingen gemmes på tværs af dataskift. Det fjerner op mod 10.600 kald i et døgn som dette (15.987 - 5.338) og tager trykket af den funktion, der giver timeouts. Crawlstatistik i Google Search Console er stadig den billigste måde at navngive crawleren på.
