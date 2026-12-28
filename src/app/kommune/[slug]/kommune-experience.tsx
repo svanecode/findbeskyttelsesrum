@@ -193,7 +193,7 @@ export default function KommuneExperience({
                 <li
                   id={`kommune-group-${group.primarySlug}`}
                   key={group.groupKey}
-                  className={`flex min-w-0 items-start justify-between gap-3 py-3 [content-visibility:auto] [contain-intrinsic-size:0_88px] ${selected ? 'border-l-2 border-l-[var(--accent)] pl-3' : ''}`}
+                  className={`flex min-w-0 items-start justify-between gap-3 py-3 ${selected ? 'border-l-2 border-l-[var(--accent)] pl-3' : ''}`}
                 >
                   <div className="min-w-0">
                     <Link href={memberPathOf(group.primarySlug)} className="break-safe text-base font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
