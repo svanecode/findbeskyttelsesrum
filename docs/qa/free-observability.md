@@ -61,6 +61,8 @@ than 90 days are removed during the next increment.
 The model deliberately has no columns for IP address, user, session, cookies, URL, search text, address or coordinates.
 The MFA-protected `/admin/statistik` page reads only aggregates through the server-side service role: the 30-day totals and `app_v2.get_admin_statistics_v1`, which returns daily counts (Europe/Copenhagen) and weekly report and contact-case counts with median handling times, but no text or identities. The counters record actions, not unique visitors.
 
+The visitor section on the same page reads aggregates from the Vercel Web Analytics API (`src/lib/analytics/web-analytics.ts`) with `WEB_ANALYTICS_TOKEN` and `WEB_ANALYTICS_TEAM_ID`. Nothing new is collected or stored. Vercel counts only visitors who accepted statistics, and its visitor totals are sums of daily visitors, so a person returning on another day counts again. Days are UTC. If the API fails, only that section shows an error.
+
 Every production check posts one real `data_explanation_opened` event to prove that the write path works end to end, so that counter includes one synthetic event per run. From 2026-11-10 to 2026-12-14 that was about 79 events per 30 days, not the 720 an hourly run would give. The number follows the number of runs, so it rises if GitHub starts more of them. Subtract them when reading the counter.
 
 ## Emergency load shedding
