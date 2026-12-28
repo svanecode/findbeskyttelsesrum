@@ -24,6 +24,20 @@ export function niceMax(value: number) {
   return step * magnitude;
 }
 
+/**
+ * Axis maximum for a series of columns. One extreme day would otherwise press
+ * every other column flat, so when the highest value is more than three times
+ * the 90th percentile the axis stops just above the ordinary days. Columns
+ * beyond it are cut and carry their value as text.
+ */
+export function columnAxisMax(values: number[]) {
+  const sorted = values.filter((value) => value > 0).sort((a, b) => a - b);
+  const highest = sorted[sorted.length - 1] ?? 0;
+  if (sorted.length < 10) return niceMax(highest);
+  const ordinary = sorted[Math.ceil(sorted.length * 0.9) - 1]!;
+  return niceMax(highest > ordinary * 3 ? ordinary : highest);
+}
+
 export type ColumnSeries = { key: string; label: string; color: string };
 export type ColumnPoint = {
   /** Short axis label, e.g. "28. sep." */
@@ -52,7 +66,11 @@ export function ColumnChart({
     return <p className="mt-4 rounded-lg border border-dashed border-white/10 p-6 text-center text-sm text-gray-400">{emptyText}</p>;
   }
 
-  const max = niceMax(Math.max(0, ...points.flatMap((point) => series.map((item) => point.values[item.key] ?? 0))));
+  const max = columnAxisMax(points.flatMap((point) => series.map((item) => point.values[item.key] ?? 0)));
+  const cutPoints = points.flatMap((point) => {
+    const highest = Math.max(...series.map((item) => point.values[item.key] ?? 0));
+    return highest > max ? [`${point.label}: ${format(highest)}${unit ? ` ${unit}` : ""}`] : [];
+  });
   const ticks = [max, max / 2, 0];
   const text = (value: number | null) => (value === null ? "ingen data" : `${format(value)}${unit ? ` ${unit}` : ""}`);
 
@@ -92,7 +110,11 @@ export function ColumnChart({
                           className="block w-full max-w-[24px] rounded-t-[4px]"
                           style={{
                             backgroundColor: item.color,
-                            height: value ? `max(2px, ${(value / max) * 100}%)` : "0",
+                            height: value ? `max(2px, ${Math.min(100, (value / max) * 100)}%)` : "0",
+                            // A torn top marks a column that continues beyond the axis.
+                            ...(value && value > max
+                              ? { borderRadius: 0, clipPath: "polygon(0 8px, 50% 0, 100% 8px, 100% 100%, 0 100%)" }
+                              : {}),
                           }}
                         />
                       );
@@ -126,6 +148,9 @@ export function ColumnChart({
           </div>
         </div>
       </div>
+      {cutPoints.length > 0 ? (
+        <p className="mt-2 text-xs text-gray-300">Spidse søjler går ud over aksen. {cutPoints.join(" · ")}</p>
+      ) : null}
       <details className="mt-3 text-sm">
         <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-gray-300 underline underline-offset-4">Vis som tabel</summary>
         <div className="mt-2 max-h-72 overflow-auto rounded-lg border border-white/10">

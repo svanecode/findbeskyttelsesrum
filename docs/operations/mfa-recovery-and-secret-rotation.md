@@ -47,6 +47,7 @@ Slet aldrig rækker direkte i Supabases `auth`-skema. Hvis ingen anden owner kan
 - `RATE_LIMIT_HASH_SECRET`: generér mindst 32 tilfældige bytes, opdatér Vercel og udgiv igen. Eksisterende anonyme rate-limit buckets får nye pseudonyme nøgler og udløber automatisk.
 - GitHub OAuth client secret: opret en ny secret i GitHub OAuth-applikationen, opdatér GitHub-providerens secret i Supabase Auth, test login og slet derefter den gamle.
 - `DATAFORDELER_API_KEY`: rotér hos Datafordeler, opdatér GitHub Actions secret og kør først en tørkørsel og derefter den normale importer.
+- `WEB_ANALYTICS_TOKEN`: opret et nyt Vercel-token med udløbsdato, opdatér production i Vercel, udgiv igen, og slet det gamle. Når det udløber, viser `/admin/statistik` en fejl i afsnittet Besøg; resten af sitet er upåvirket.
 - Uptime-konto: brug kontoens egen MFA. En eventuel API-nøgle skal ligge i tjenestens private secret store og er ikke nødvendig for den valgte HTTP-monitor.
 
 Efter enhver rotation kontrolleres `/api/health`, det forventede Git SHA, den aktuelle publication-ID og det seneste betroede heartbeat. Hemmeligheder må aldrig skrives i issue-tekst, workflowoutput, dokumentation eller auditpayload.

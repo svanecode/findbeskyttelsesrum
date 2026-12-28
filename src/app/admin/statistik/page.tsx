@@ -4,7 +4,9 @@ import AdminHeader from "@/components/admin/AdminHeader";
 import { BarList, chartColors, ColumnChart, type ColumnPoint } from "@/components/admin/charts";
 import { getAdminStatistics } from "@/lib/analytics/admin-statistics";
 import { getProductMetricSummary } from "@/lib/analytics/product-metrics-server";
+import { getWebAnalytics, percentageChange, type VisitPeriod, type WebAnalyticsResult } from "@/lib/analytics/web-analytics";
 import { requireModerator } from "@/lib/moderation/auth";
+import { getMunicipalityCodeBySlug, getMunicipalityMetadataByCode } from "@/lib/municipalities/metadata";
 
 import { signOutModeratorAction } from "../actions";
 
@@ -92,11 +94,97 @@ function ChartBlock({ title, description, children }: { title: string; descripti
   );
 }
 
+function comparison(current: VisitPeriod, previous: VisitPeriod, days: number) {
+  const change = percentageChange(current.visitors, previous.visitors);
+  if (change === null) return `Ingen tal for de ${days} dage før`;
+  const signed = change > 0 ? `+${countFormat.format(change)}` : countFormat.format(change);
+  return `${signed}% mod de ${days} dage før (${countFormat.format(previous.visitors)})`;
+}
+
+function municipalityLabel(slug: string) {
+  const code = getMunicipalityCodeBySlug(slug);
+  return (code ? getMunicipalityMetadataByCode(code)?.name : null) ?? slug;
+}
+
+function Breakdown({ title, rows }: { title: string; rows: Array<{ label: string; value: number }> | null }) {
+  return rows
+    ? <BarList title={title} rows={rows} />
+    : <p className="mt-4 text-sm text-red-200">Kunne ikke indlæses.</p>;
+}
+
+function Visits({ result }: { result: WebAnalyticsResult }) {
+  if (result.status !== "ok") {
+    return (
+      <Section id="visits-heading" eyebrow="Vercel Web Analytics" title="Besøg">
+        {result.status === "not_configured" ? (
+          <p className="mt-4 text-sm leading-6 text-gray-300">
+            Besøgstallene er ikke slået til. Sæt <code>WEB_ANALYTICS_TOKEN</code> og <code>WEB_ANALYTICS_TEAM_ID</code> i
+            Vercel, og udgiv igen.
+          </p>
+        ) : (
+          <p className="mt-4 text-sm text-red-200" role="alert">Besøgstallene kunne ikke hentes fra Vercel. Prøv igen om lidt.</p>
+        )}
+      </Section>
+    );
+  }
+
+  const { today, yesterday, week, month, daily, sources, pages, municipalities } = result.data;
+  const pagesPerVisitor = month.current.visitors > 0 ? month.current.pageviews / month.current.visitors : null;
+
+  return (
+    <Section
+      id="visits-heading"
+      eyebrow="Vercel Web Analytics"
+      title="Besøg"
+      note="Kun besøgende, der har sagt ja til statistik, tælles med, så det faktiske antal er højere. En person, der kommer igen en anden dag, tælles igen. Dage følger UTC, og perioderne er hele dage til og med i går."
+    >
+      <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Tile label="Besøgende i dag indtil nu" value={countFormat.format(today.visitors)} note={`I går: ${countFormat.format(yesterday.visitors)}`} />
+        <Tile label="Besøgende, seneste 7 dage" value={countFormat.format(week.current.visitors)} note={comparison(week.current, week.previous, 7)} />
+        <Tile label="Besøgende, seneste 30 dage" value={countFormat.format(month.current.visitors)} note={comparison(month.current, month.previous, 30)} />
+        <Tile
+          label="Sidevisninger pr. besøgende"
+          value={pagesPerVisitor === null ? "—" : pagesPerVisitor.toLocaleString("da-DK", { maximumFractionDigits: 1 })}
+          note={`${countFormat.format(month.current.pageviews)} sidevisninger på 30 dage`}
+        />
+      </dl>
+      <div className="mt-4">
+        <ChartBlock title="Besøgende pr. dag" description="Seneste 30 hele dage.">
+          <ColumnChart
+            title="Besøgende pr. dag"
+            series={[{ key: "visitors", label: "Besøgende", color: chartColors.blue }]}
+            points={daily.map((day) => ({
+              label: shortDay.format(date(day.day)),
+              title: longDay.format(date(day.day)),
+              values: { visitors: day.visitors },
+            }))}
+          />
+        </ChartBlock>
+      </div>
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-3">
+        <ChartBlock title="Hvor de kommer fra" description="Besøgende pr. kilde, 30 dage. Én besøgende kan have flere kilder.">
+          <Breakdown title="Besøgende pr. kilde" rows={sources} />
+        </ChartBlock>
+        <ChartBlock title="Hvad de ser" description="Sidevisninger pr. sidetype, 30 dage.">
+          <Breakdown title="Sidevisninger pr. sidetype" rows={pages} />
+        </ChartBlock>
+        <ChartBlock title="Mest besøgte kommuner" description="Besøgende på kommunens første side, 30 dage.">
+          <Breakdown
+            title="Besøgende pr. kommune"
+            rows={municipalities?.map((item) => ({ label: municipalityLabel(item.slug), value: item.value })) ?? null}
+          />
+        </ChartBlock>
+      </div>
+    </Section>
+  );
+}
+
 export default async function AdminStatisticsPage() {
   const { profile } = await requireModerator(true);
-  const [statistics, totals] = await Promise.all([
+  const [statistics, totals, visits] = await Promise.all([
     getAdminStatistics(30).catch(() => null),
     getProductMetricSummary(30).catch(() => []),
+    getWebAnalytics(),
   ]);
 
   const total = (eventName: (typeof totals)[number]["eventName"]) =>
@@ -125,12 +213,19 @@ export default async function AdminStatisticsPage() {
         <AdminHeader
           current="statistics"
           title="Statistik"
-          description="Sitets egne anonyme tællere og sagsbehandlingen. Tallene er timevise tællere uden IP-adresse, bruger-id, adresse, koordinater eller søgetekst, så de viser handlinger, ikke unikke besøgende."
+          description="Besøg, brug af sitet og sagsbehandling."
           profile={profile}
           signOutAction={signOutModeratorAction}
         />
 
-        <Section id="usage-heading" eyebrow="Seneste 30 dage" title="Brug og stabilitet">
+        <Visits result={visits} />
+
+        <Section
+          id="usage-heading"
+          eyebrow="Seneste 30 dage"
+          title="Brug og stabilitet"
+          note="Sitets egne anonyme tællere uden IP-adresse, bruger-id, adresse, koordinater eller søgetekst. De viser handlinger, ikke besøgende."
+        >
           <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Tile label="Startede søgninger" value={countFormat.format(searches)} />
             <Tile label="Søgninger med valgt område" value={percentage(areasChosen, searches)} />
