@@ -2,6 +2,7 @@ import Link from 'next/link'
 
 import { ui } from '@/components/ui-classes'
 import { serializeJsonLd } from '@/lib/seo/json-ld'
+import type { MunicipalityTown } from '@/lib/municipalities/towns'
 import type { AppV2MunicipalityShelter, AppV2MunicipalityShelterGroup } from '@/lib/supabase/app-v2-queries'
 import KommuneExperience from './kommune-experience'
 
@@ -16,12 +17,16 @@ type Props = {
     firstItemNumber: number
     lastItemNumber: number
   }
+  /** Every town in the municipality, most addresses first. */
+  towns: MunicipalityTown[]
+  /** The town the list is limited to, on the town shortcuts. */
+  selectedTown?: string
   /** Set on the search route; the plain municipality pages leave it empty. */
   searchQuery?: string
   jsonLd?: unknown[]
 }
 
-export default function KommuneView({ municipality, shelters, pagination, searchQuery = '', jsonLd }: Props) {
+export default function KommuneView({ municipality, shelters, pagination, towns, selectedTown = '', searchQuery = '', jsonLd }: Props) {
   const publicShelterCount = shelters.length
   const totalCapacity = shelters.reduce((sum, shelter) => sum + shelter.capacity, 0)
 
@@ -57,6 +62,14 @@ export default function KommuneView({ municipality, shelters, pagination, search
             ? '1 registreret plads'
             : `${totalCapacity.toLocaleString('da-DK')} registrerede pladser`}
         </p>
+        {publicShelterCount > 0 ? (
+          <>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-300">
+              En registrering betyder ikke, at der er offentlig adgang, eller at rummet er klar til brug.
+            </p>
+            <Link href="/" className={`${ui.primaryAction} mt-4`}>Find de nærmeste til dig</Link>
+          </>
+        ) : null}
       </header>
 
       <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
@@ -65,6 +78,8 @@ export default function KommuneView({ municipality, shelters, pagination, search
           municipalityName={municipality.name}
           municipalitySlug={municipality.slug}
           pagination={pagination}
+          towns={towns}
+          selectedTown={selectedTown}
           searchQuery={searchQuery}
           hasAnyRegistrations={publicShelterCount > 0}
         />

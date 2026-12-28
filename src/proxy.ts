@@ -33,10 +33,11 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // /kommune/<slug>?q=... searches the whole municipality on the server. The
+  // /kommune/<slug>?q=... searches the whole municipality on the server and
+  // ?by=... shows one of its towns. The
   // plain municipality pages stay static; only searches reach the dynamic route.
   const municipalitySearch = /^\/kommune\/([^/]+)(?:\/side\/\d+)?\/?$/.exec(pathname)
-  if (municipalitySearch && request.nextUrl.searchParams.get('q')?.trim()) {
+  if (municipalitySearch && ['q', 'by'].some((name) => request.nextUrl.searchParams.get(name)?.trim())) {
     const target = request.nextUrl.clone()
     target.pathname = `/kommune/${municipalitySearch[1]}/soeg`
     response = NextResponse.rewrite(target, { request })

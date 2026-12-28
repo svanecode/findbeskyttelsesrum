@@ -5,6 +5,7 @@ import {
   paginateMunicipalityGroups,
   parseMunicipalityPage,
 } from '@/lib/municipalities/pagination'
+import { getMunicipalityTowns } from '@/lib/municipalities/towns'
 import {
   getAppV2MunicipalityBySlug,
   getAppV2PublicMunicipalityShelters,
@@ -139,6 +140,7 @@ export default async function KommunePage({ params }: Props) {
       municipality={municipality}
       shelters={shelters}
       pagination={pagination}
+      towns={getMunicipalityTowns(groups)}
       jsonLd={kommuneJsonLd}
     />
   )
