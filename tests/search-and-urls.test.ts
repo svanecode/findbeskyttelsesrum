@@ -1,3 +1,4 @@
+import { filterMunicipalityGroupsByTown, findMunicipalityTown, getMunicipalityTownPath, getMunicipalityTowns } from "../src/lib/municipalities/towns";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { afterEach, test } from "node:test";
@@ -158,6 +159,26 @@ test("municipality search covers every address and survives in the URL (A1)", ()
   assert.deepEqual(filterMunicipalityGroups(groups, "Agerøvej 7 8000").length, 1);
   assert.equal(parseMunicipalitySearchQuery(["  agerøvej  ", "x"]), "agerøvej");
   assert.equal(getMunicipalitySearchPath("aarhus", "agerøvej", 2), "/kommune/aarhus?q=ager%C3%B8vej&side=2");
+});
+
+test("town shortcuts count addresses and never mix similar town names", () => {
+  const groups = [
+    ...Array.from({ length: 3 }, () => ({ city: "København K" })),
+    ...Array.from({ length: 5 }, () => ({ city: "København N" })),
+    { city: "Aalborg" }, { city: "Aalborg Øst" }, { city: " " },
+  ];
+  assert.deepEqual(getMunicipalityTowns(groups), [
+    { name: "København N", addressCount: 5 },
+    { name: "København K", addressCount: 3 },
+    { name: "Aalborg", addressCount: 1 },
+    { name: "Aalborg Øst", addressCount: 1 },
+  ]);
+  assert.equal(filterMunicipalityGroupsByTown(groups, "København K").length, 3);
+  assert.equal(filterMunicipalityGroupsByTown(groups, "Aalborg").length, 1);
+  assert.equal(findMunicipalityTown(groups, "københavn k"), "København K");
+  assert.equal(findMunicipalityTown(groups, "København"), null);
+  assert.equal(findMunicipalityTown(groups, ""), null);
+  assert.equal(getMunicipalityTownPath("guldborgsund", "Nykøbing F", 2), "/kommune/guldborgsund?by=Nyk%C3%B8bing+F&side=2");
 });
 
 test("readable detail paths use the address and a short id on collisions (B8)", () => {

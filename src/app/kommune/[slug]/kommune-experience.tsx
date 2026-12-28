@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { ui } from '@/components/ui-classes'
 import { getMunicipalityPagePath, municipalityPageLinks } from '@/lib/municipalities/pagination'
 import { getMunicipalitySearchPath, municipalitySearchMaxLength } from '@/lib/municipalities/search'
+import { getMunicipalityTownPath, municipalityTownShortcutLimit, type MunicipalityTown } from '@/lib/municipalities/towns'
 import type { AppV2MunicipalityShelterGroup } from '@/lib/supabase/app-v2-queries'
 import { scrollBehavior } from '@/lib/ui/reduced-motion'
 import { getReadableMemberPaths } from '@/lib/shelter-public-url'
@@ -29,6 +30,9 @@ interface Props {
     firstItemNumber: number
     lastItemNumber: number
   }
+  towns: MunicipalityTown[]
+  /** The town the list was limited to on the server, or "". */
+  selectedTown: string
   /** The search the list was filtered by on the server, or "" for the whole municipality. */
   searchQuery: string
   hasAnyRegistrations: boolean
@@ -43,6 +47,8 @@ export default function KommuneExperience({
   municipalityName,
   municipalitySlug,
   pagination,
+  towns,
+  selectedTown,
   searchQuery,
   hasAnyRegistrations,
 }: Props) {
@@ -50,9 +56,12 @@ export default function KommuneExperience({
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null)
   const [mapActivated, setMapActivated] = useState(false)
   const mapSectionRef = useRef<HTMLElement | null>(null)
-  const pageHref = (page: number) => searchQuery
-    ? getMunicipalitySearchPath(municipalitySlug, searchQuery, page)
-    : getMunicipalityPagePath(municipalitySlug, page)
+  const pageHref = (page: number) => selectedTown
+    ? getMunicipalityTownPath(municipalitySlug, selectedTown, page)
+    : searchQuery
+      ? getMunicipalitySearchPath(municipalitySlug, searchQuery, page)
+      : getMunicipalityPagePath(municipalitySlug, page)
+  const townShortcuts = towns.length > 1 ? towns.slice(0, municipalityTownShortcutLimit) : []
   const countLabel = pagination.totalItems === 0
     ? ''
     : pagination.totalPages > 1
@@ -118,13 +127,40 @@ export default function KommuneExperience({
           </div>
         </Form>
 
+        {townShortcuts.length > 0 ? (
+          <nav className="mt-5" aria-labelledby="municipality-towns-heading">
+            <h2 id="municipality-towns-heading" className="text-base font-medium text-gray-100">Vælg by</h2>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {townShortcuts.map((town) => (
+                <li key={town.name}>
+                  <Link
+                    href={getMunicipalityTownPath(municipalitySlug, town.name) as Route}
+                    prefetch={false}
+                    rel="nofollow"
+                    aria-current={town.name === selectedTown ? 'page' : undefined}
+                    className={`${ui.secondaryAction} ${town.name === selectedTown ? 'border-white/60 bg-white/[0.12]' : ''}`}
+                  >
+                    {town.name}
+                    <span className="ml-1.5 font-normal text-gray-300">({town.addressCount.toLocaleString('da-DK')})</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            {towns.length > townShortcuts.length ? (
+              <p className="mt-2 text-sm leading-6 text-gray-400">Find andre byer ved at søge på bynavnet.</p>
+            ) : null}
+          </nav>
+        ) : null}
+
         <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 id="municipality-list-heading" className="text-lg font-semibold text-white">
-            {searchQuery ? <>Resultater for &quot;{searchQuery}&quot;</> : <>Adresser i {municipalityName}</>}
+            {searchQuery ? <>Resultater for &quot;{searchQuery}&quot;</> : <>Adresser i {selectedTown || municipalityName}</>}
             {countLabel ? <span className="ml-2 text-base font-normal text-gray-400">{countLabel}</span> : null}
           </h2>
-          {searchQuery ? (
-            <Link href={getMunicipalityPagePath(municipalitySlug, 1)} className={`${ui.textLink} text-sm`}>Ryd søgning</Link>
+          {searchQuery || selectedTown ? (
+            <Link href={getMunicipalityPagePath(municipalitySlug, 1)} className={`${ui.textLink} text-sm`}>
+              {selectedTown ? 'Vis hele kommunen' : 'Ryd søgning'}
+            </Link>
           ) : (
             <a href="#municipality-map" onClick={() => setMapActivated(true)} className={`${ui.textLink} text-sm lg:hidden`}>
               Vis kort
@@ -157,7 +193,7 @@ export default function KommuneExperience({
                 <li
                   id={`kommune-group-${group.primarySlug}`}
                   key={group.groupKey}
-                  className={`flex min-w-0 items-start justify-between gap-3 py-3 [content-visibility:auto] [contain-intrinsic-size:0_88px] ${selected ? 'border-l-2 border-l-[var(--accent)] pl-3' : ''}`}
+                  className={`flex min-w-0 items-start justify-between gap-3 py-3 ${selected ? 'border-l-2 border-l-[var(--accent)] pl-3' : ''}`}
                 >
                   <div className="min-w-0">
                     <Link href={memberPathOf(group.primarySlug)} className="break-safe text-base font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white">
@@ -207,7 +243,7 @@ export default function KommuneExperience({
         )}
 
         {pagination.totalPages > 1 ? (
-          <nav className="mt-6" aria-label={searchQuery ? 'Sider med søgeresultater' : 'Sider med adresser i kommunen'}>
+          <nav className="mt-6" aria-label={searchQuery ? 'Sider med søgeresultater' : `Sider med adresser i ${selectedTown || 'kommunen'}`}>
             <p className="mb-3 text-sm text-gray-400">
               Side {pagination.currentPage.toLocaleString('da-DK')} af {pagination.totalPages.toLocaleString('da-DK')}
             </p>

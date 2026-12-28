@@ -153,6 +153,25 @@ test("kommunesøgningen dækker hele kommunen og kan deles som link", { tag: "@f
   await expect(page.getByRole("link", { name: "forsiden" })).toHaveAttribute("href", "/");
 });
 
+test("en by i kommunen har sin egen liste og sit eget link", { tag: "@full-stack" }, async ({ page }) => {
+  await page.goto("/kommune/guldborgsund");
+  await expect(page.getByText("En registrering betyder ikke, at der er offentlig adgang")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Find de nærmeste til dig" })).toHaveAttribute("href", "/");
+  await page.getByRole("navigation", { name: "Vælg by" }).getByRole("link", { name: /^Nykøbing F/ }).click();
+
+  await expect(page).toHaveURL((url) => url.pathname === "/kommune/guldborgsund" && url.searchParams.get("by") === "Nykøbing F");
+  await expect(page.getByRole("heading", { name: /^Adresser i Nykøbing F/ })).toBeVisible();
+  // Link previews read the server's HTML, so the shared link must keep the town there.
+  const html = await (await page.request.get(page.url())).text();
+  expect(html.match(/<meta property="og:url" content="([^"]+)"/g)).toEqual([
+    '<meta property="og:url" content="https://findbeskyttelsesrum.dk/kommune/guldborgsund?by=Nyk%C3%B8bing+F"',
+  ]);
+  await page.getByRole("link", { name: "Side 2", exact: true }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("by") === "Nykøbing F" && url.searchParams.get("side") === "2");
+  await page.getByRole("link", { name: "Vis hele kommunen" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/kommune/guldborgsund" && url.search === "");
+});
+
 test("gamle adresser svarer med permanent redirect til de nye", { tag: "@full-stack" }, async ({ request }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Redirects kontrolleres én gang.");
   const nearby = await request.get("/shelters/nearby", { maxRedirects: 0 });
